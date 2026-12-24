@@ -793,7 +793,8 @@ class _RenderOverlap extends RenderBox
       defaultHitTestChildren(result, position: position);
 }
 
-/// 확인 창. 진한 버튼은 언제나 안전한 쪽([keep], 기본은 "그대로 두기")이다. 지우기를 골랐을 때만 true.
+/// 확인 창. 진한 버튼은 안전한 쪽([keep], 기본은 "그대로 두기")이다. [yes]를 골랐을 때만 true.
+/// [act]면 사용자가 스스로 시작했고 되돌릴 수 있는 일이라, [yes]를 진한 버튼으로 두고 빨간색을 쓰지 않는다.
 Future<bool> askBefore(
   BuildContext context, {
   required String title,
@@ -801,6 +802,7 @@ Future<bool> askBefore(
   required String message,
   required String yes,
   String keep = '그대로 두기',
+  bool act = false,
 }) async {
   final s = Sz.of(context);
   final ok = await showDialog<bool>(
@@ -838,17 +840,22 @@ Future<bool> askBefore(
               style: ts(s.dialogText, color: C.sub, height: 1.5),
             ),
             const SizedBox(height: 10),
-            WideButton(keep, height: s.big ? 44 : 42, size: s.dialogButton, onTap: () => Navigator.pop(context, false)),
+            WideButton(
+              act ? yes : keep,
+              height: s.big ? 44 : 42,
+              size: s.dialogButton,
+              onTap: () => Navigator.pop(context, act),
+            ),
             // 알리기만 하는 창은 [yes]를 비워 버튼을 하나만 둔다.
             if (yes.isEmpty)
               const SizedBox(height: 10)
             else
               TextTap(
-                yes,
-                color: C.red,
-                weight: bold,
+                act ? keep : yes,
+                color: act ? C.sub : C.red,
+                weight: act ? FontWeight.w500 : bold,
                 size: s.dialogButton - 1,
-                onTap: () => Navigator.pop(context, true),
+                onTap: () => Navigator.pop(context, !act),
               ),
           ],
         ),

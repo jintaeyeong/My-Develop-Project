@@ -2815,6 +2815,67 @@ void main() {
     expect(store.data.rescues, isEmpty);
   });
 
+  testWidgets('종류 바꾸기 확인 창은 바꾸는 쪽이 큰 버튼이고 빨간색을 쓰지 않는다. 완전히 지우기는 안전한 쪽이 크다', (tester) async {
+    final store = await start(tester, names: ['비타민D']);
+    Finder big(String text) => find.widgetWithText(WideButton, text);
+    await tester.tap(find.text('약통'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('비타민D'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('비상약'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('저장하기'));
+    await tester.pumpAndSettle();
+    expect((big('비상약으로 바꾸기').evaluate().length, big('그대로 두기').evaluate().length), (1, 0));
+    expect(tester.getTopLeft(find.text('비상약으로 바꾸기')).dy, lessThan(tester.getTopLeft(find.text('그대로 두기')).dy));
+    expect(tester.widget<Text>(find.text('그대로 두기')).style!.color, isNot(C.red));
+    // 글자 버튼(그대로 두기)을 누르면 바뀌지 않는다.
+    await tester.tap(find.text('그대로 두기'));
+    await tester.pumpAndSettle();
+    expect((store.data.rescueMeds.length, find.text('저장하기').evaluate().length), (0, 1));
+    await tester.tap(find.text('저장하기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('비상약으로 바꾸기'));
+    await tester.pumpAndSettle();
+    expect(store.data.rescueMeds.single.name, '비타민D');
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+
+    // 완전히 지우기: 되돌릴 수 없으니 안전한 쪽이 크고, 지우는 쪽은 빨간 글자다.
+    await tester.tap(find.text('지난 약 1개'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('비타민D'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('완전히 지우기'));
+    await tester.pumpAndSettle();
+    expect(big('그대로 두기'), findsOneWidget);
+    expect(tester.widget<Text>(find.text('완전히 지우기').last).style!.color, C.red);
+  });
+
+  testWidgets('잠금 화면과 가려 두는 화면은 상태 표시줄 글자가 어두운 색이다', (tester) async {
+    final lock = FakeLock();
+    await start(tester, names: ['비타민D'], lock: lock, appLock: true);
+    lock.pass = false;
+    Brightness? icons() => SystemChrome.latestStyle?.statusBarIconBrightness;
+    await tester.pumpAndSettle();
+    expect(icons(), Brightness.light); // 갈색 머리글 위
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pumpAndSettle();
+    expect(icons(), Brightness.dark); // 가려 둔 화면
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('메디토리가 잠겨 있어요'), findsOneWidget);
+    expect(icons(), Brightness.dark);
+  });
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);

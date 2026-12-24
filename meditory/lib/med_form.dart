@@ -401,6 +401,8 @@ class _MedFormState extends State<MedForm> {
         name: name,
         message: '지금까지의 기록은 그대로 남아요.\n바꾸기 전 약은 "지난 약"에 남아요.',
         yes: '${_kind.into} 바꾸기',
+        // 저장하기를 눌러 연 창이고 되돌릴 수 있으니, 바꾸는 쪽이 큰 버튼이다.
+        act: true,
       );
       if (!yes || !mounted || _saving) return;
       _saving = true;
