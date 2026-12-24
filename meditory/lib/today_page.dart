@@ -113,7 +113,7 @@ class TodayPage extends StatelessWidget {
         if (data.activeMeds.isEmpty && !future) ...[
           const SizedBox(height: 28),
           Text(
-            '평소 먹는 약은 아래 "내 약"에서\n추가할 수 있어요',
+            '평소 먹는 약은 아래 "약통"에서\n추가할 수 있어요',
             textAlign: TextAlign.center,
             style: ts(s.big ? 17 : 14, color: C.sub, height: 1.5),
           ),

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -250,7 +251,7 @@ void main() {
     Future<void> add(String name) async {
       final first = find.text('+ 첫 약 담기');
       if (first.evaluate().isEmpty) {
-        await tester.tap(find.text('내 약'));
+        await tester.tap(find.text('약통'));
         await tester.pumpAndSettle();
       }
       await tester.tap(first.evaluate().isNotEmpty ? first : find.text('+ 평소 먹는 약 추가'));
@@ -352,7 +353,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 고쳐서 직접 입력: 비어 있으면 안 되고, 앞뒤 공백은 뺀다. 7.5는 안 되는 단위라 1로 맞춘다.
-      await tap(find.text('내 약'));
+      await tap(find.text('약통'));
       await tap(find.text('감기약'));
       await tap(find.text('mL').first);
       await tap(find.text('직접 입력'));
@@ -441,7 +442,7 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('내 약'));
+      await tester.tap(find.text('약통'));
       await tester.pumpAndSettle();
       expect(find.text('월·수·금 · 하루 1번 · 아침 · 1정'), findsOneWidget);
       expect(find.text('3월 1일까지 먹을 수 있어요 (30일분)'), findsOneWidget);
@@ -505,7 +506,7 @@ void main() {
         expect(store.data.needsOnboarding, isFalse);
 
         // 내 약: 비상약이 있으니 두 묶음 제목이 보인다. 고칠 때는 종류를 바꿀 수 없다.
-        await tap(tester, find.text('내 약'));
+        await tap(tester, find.text('약통'));
         expect(find.text('평소 먹는 약', findRichText: true), findsOneWidget);
         expect(find.text('비상약  필요할 때만', findRichText: true), findsOneWidget);
         expect(find.text('반 알 · 4시간 간격'), findsOneWidget);
@@ -589,7 +590,7 @@ void main() {
         expect(find.text('09:12 복용 · 두통 · 1정'), findsOneWidget);
 
         // 내 약: 2정이면 곧 떨어져요.
-        await tap(tester, find.text('내 약'));
+        await tap(tester, find.text('약통'));
         await tester.scrollUntilVisible(find.text('두통약'), 200, scrollable: find.byType(Scrollable).first);
         expect(find.text('곧 떨어져요'), findsOneWidget);
       });
@@ -862,7 +863,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       Future<void> openStart(String now) async {
-        await tap(tester, find.text('내 약'));
+        await tap(tester, find.text('약통'));
         await tap(tester, find.text('혈압약'));
         // 약 수정에서도 접혀 있고, 요약에 실제 값이 보인다.
         expect(find.text('매일 · 12월 18일부터 · 식후'), findsOneWidget);
@@ -1142,7 +1143,7 @@ void main() {
       // 한쪽만 있어도(여기서는 비상약만) 두 묶음의 제목과 버튼이 모두 보인다.
       await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('내 약'));
+      await tester.tap(find.text('약통'));
       await tester.pumpAndSettle();
       expect(find.text('평소 먹는 약', findRichText: true), findsOneWidget);
       expect(find.text('비상약  필요할 때만', findRichText: true), findsOneWidget);
@@ -1337,7 +1338,7 @@ void main() {
       final lock = FakeLock();
       final store = await start(tester, names: ['비타민D'], lock: lock, appLock: true);
       expect(find.text(locked), findsNothing); // 켠 화면에서는 안 잠김
-      await tester.tap(find.text('내 약'));
+      await tester.tap(find.text('약통'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('+ 평소 먹는 약 추가'));
       await tester.pumpAndSettle();
@@ -1501,7 +1502,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('평소 먹는 약은 없어요'), findsOneWidget);
     expect(find.bySemanticsLabel('비상약 먹은 것 기록하기').hitTestable(), findsOneWidget);
-    expect(find.textContaining('아래 "내 약"에서'), findsOneWidget);
+    expect(find.textContaining('아래 "약통"에서'), findsOneWidget);
     // 평소 약이 있지만 오늘은 먹는 날이 아닐 때: 안내는 없고 탭과 비상약 버튼이 그대로 있다.
     await store.saveMed(
       null,
@@ -1515,9 +1516,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('오늘은 드실 약이 없어요'), findsOneWidget);
-    expect(find.textContaining('아래 "내 약"에서'), findsNothing);
+    expect(find.textContaining('아래 "약통"에서'), findsNothing);
     expect(find.bySemanticsLabel('비상약 먹은 것 기록하기').hitTestable(), findsOneWidget);
-    expect(find.text('내 약'), findsOneWidget);
+    expect(find.text('약통'), findsOneWidget);
   });
 
   group('약 등록 화면', () {
@@ -1599,7 +1600,7 @@ void main() {
       final store = await start(tester, names: []);
       await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
       await tester.pumpAndSettle();
-      await tap(tester, find.text('내 약'));
+      await tap(tester, find.text('약통'));
       await tap(tester, find.text('+ 비상약 추가'));
       for (final must in ['약 이름', '한 번에 먹는 양', '지금 남은 양']) {
         expect(find.bySemanticsLabel('$must, 필수'), findsOneWidget);
@@ -1629,7 +1630,7 @@ void main() {
     testWidgets('적은 게 있으면 나가기 전에 묻고, 바뀐 게 없으면 묻지 않는다', (tester) async {
       final store = await start(tester, names: ['비타민D']);
       const ask = '저장하지 않고 나갈까요?';
-      await tap(tester, find.text('내 약'));
+      await tap(tester, find.text('약통'));
 
       // 새 약: 아무것도 안 적었으면 그냥 나간다.
       await tap(tester, find.text('+ 평소 먹는 약 추가'));
@@ -1692,7 +1693,7 @@ void main() {
         start: '2026-12-20',
       );
       await tester.pumpAndSettle();
-      await tap(tester, find.text('내 약'));
+      await tap(tester, find.text('약통'));
       await tap(tester, find.text('+ 평소 먹는 약 추가'));
       // 새 약: 기본값 요약. 요일 버튼과 매일 스위치는 접힌 안에 그대로 있다.
       expect(find.text('매일 · 오늘부터 · 식후'), findsOneWidget);
@@ -1801,7 +1802,7 @@ void main() {
       await tester.pumpAndSettle();
       await clearToast(tester);
 
-      await tap(tester, find.text('내 약'));
+      await tap(tester, find.text('약통'));
       await tap(tester, find.text('혈압약'));
       await tap(tester, find.text('저녁'));
       await pressSave(tester);
@@ -1844,7 +1845,7 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
       await tester.pumpAndSettle();
       const text = '12월 23일까지 먹을 수 있어요 (2일분)';
-      await tap(find.text('내 약'));
+      await tap(find.text('약통'));
       expect(find.text(text), findsOneWidget);
       whole(text);
       await tap(find.text('혈압약'));
@@ -1928,7 +1929,7 @@ void main() {
       start: '2026-12-23',
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('내 약'));
+    await tester.tap(find.text('약통'));
     await tester.pumpAndSettle();
     expect(find.text('12월 23일부터 · 12월 24일까지 먹을 수 있어요 (2일분)'), findsOneWidget);
     await tester.tap(find.text('감기약'));
@@ -1996,7 +1997,7 @@ void main() {
         expect(m().stock, 0);
 
         // 내 약 카드: 0개이거나 곧 떨어지는 약에만 "약 채우기"가 있다.
-        await tap(tester, find.text('내 약'));
+        await tap(tester, find.text('약통'));
         expect(find.text('남은 약이 모자라요'), findsOneWidget);
         expect(find.text('약 채우기'), findsOneWidget);
         await tap(tester, find.text('약 채우기'));
@@ -2031,7 +2032,7 @@ void main() {
       await store.saveMed(null, name: '시럽', dose: 75, unit: 'mL', meal: '식후', stock: 150, slots: [Slot.morning]);
       await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 10, gap: 0);
       await tester.pumpAndSettle();
-      await tap(tester, find.text('내 약'));
+      await tap(tester, find.text('약통'));
       await tap(tester, find.text('시럽'));
       await tester.enterText(find.byType(TextField).first, '기침 시럽');
       await tap(tester, find.text('저녁'));
@@ -2072,6 +2073,40 @@ void main() {
       await tap(tester, find.text('+ 첫 약 담기'));
       expect(find.text('+ 채우기'), findsNothing);
     });
+  });
+
+  testWidgets('맨 위에서 아래로 당기면 도토리 모자가 늘어나 위쪽에 바탕색이 보이지 않는다', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS; // 당기면 튕기는 폰
+    try {
+      await start(tester, names: ['비타민D']);
+      for (final tab in ['오늘', '기록', '약통', '설정']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pumpAndSettle();
+        final cap = find.byKey(const Key('cap'));
+        expect(cap, findsOneWidget, reason: tab);
+        final before = tester.getRect(cap);
+        expect(before.top, 0);
+
+        final list = find.ancestor(of: cap, matching: find.byType(ListView)).first;
+        final gesture = await tester.startGesture(tester.getCenter(list));
+        await gesture.moveBy(const Offset(0, 30));
+        await gesture.moveBy(const Offset(0, 200));
+        await tester.pump();
+        // 당긴 만큼 내용은 내려오고, 모자는 화면 맨 위부터 그 아래까지 이어진다.
+        final pulled = tester.getRect(cap);
+        expect(pulled.top, closeTo(0, .01), reason: tab);
+        expect(pulled.bottom, greaterThan(before.bottom + 20), reason: tab);
+        expect(pulled.height, greaterThan(before.height + 20), reason: tab);
+        expect(tester.takeException(), isNull);
+
+        // 놓으면 제자리로 돌아온다.
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(tester.getRect(cap), before, reason: tab);
+      }
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   group('설정의 약 시간 알림', () {
@@ -2297,7 +2332,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 4)); // 안내가 사라질 때까지
       await tester.pumpAndSettle();
-      for (final tab in ['기록', '내 약', '설정']) {
+      for (final tab in ['기록', '약통', '설정']) {
         await tester.tap(find.text(tab));
         await tester.pumpAndSettle();
         if (tab == '기록') {
@@ -2306,7 +2341,7 @@ void main() {
           await tester.tap(find.text('22'));
           await tester.pumpAndSettle();
         }
-        if (tab == '내 약') {
+        if (tab == '약통') {
           nameIsWhole();
           await tester.tap(find.text(longName));
           await tester.pumpAndSettle();

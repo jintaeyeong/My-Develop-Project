@@ -174,7 +174,7 @@ class _NavBar extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
             child: Row(
               children: [
-                for (final (i, text) in const ['오늘', '기록', '내 약', '설정'].indexed)
+                for (final (i, text) in const ['오늘', '기록', '약통', '설정'].indexed)
                   Expanded(
                     child: Tap(
                       selected: i == tab,

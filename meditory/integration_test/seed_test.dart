@@ -20,7 +20,7 @@ void main() {
     Future<void> add(String name, List<String> slots) async {
       final first = find.text('+ 첫 약 담기');
       if (first.evaluate().isEmpty) {
-        await tester.tap(find.text('내 약'));
+        await tester.tap(find.text('약통'));
         await tester.pumpAndSettle();
       }
       await tester.tap(first.evaluate().isNotEmpty ? first : find.text('+ 평소 먹는 약 추가'));
