@@ -313,6 +313,25 @@ class PillBadge extends StatelessWidget {
   );
 }
 
+/// 앱에서 쓰는 스위치. 설정과 약 추가에서 같은 모양으로 쓴다.
+class AppSwitch extends StatelessWidget {
+  const AppSwitch({super.key, required this.value, required this.onChanged});
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Switch(
+    value: value,
+    onChanged: onChanged,
+    activeThumbColor: Colors.white,
+    activeTrackColor: C.chestnut,
+    inactiveThumbColor: Colors.white,
+    inactiveTrackColor: C.faint,
+    thumbIcon: const WidgetStatePropertyAll(Icon(null)), // 꺼져 있어도 같은 크기
+    trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+  );
+}
+
 /// 비상약 표시: 손잡이 달린 상자에 더하기.
 class KitIcon extends StatelessWidget {
   const KitIcon({super.key, this.color = C.violet, this.size = 20});

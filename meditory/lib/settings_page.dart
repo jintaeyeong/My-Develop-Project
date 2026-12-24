@@ -104,16 +104,7 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Switch(
-              value: on,
-              onChanged: change,
-              activeThumbColor: Colors.white,
-              activeTrackColor: C.chestnut,
-              inactiveThumbColor: Colors.white,
-              inactiveTrackColor: C.faint,
-              thumbIcon: const WidgetStatePropertyAll(Icon(null)), // 꺼져 있어도 같은 크기
-              trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-            ),
+            AppSwitch(value: on, onChanged: change),
           ],
         ),
       ),

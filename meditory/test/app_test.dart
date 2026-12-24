@@ -342,18 +342,42 @@ void main() {
       await tap(find.text('+ 첫 약 담기'));
       await tester.enterText(find.byType(TextField).first, '혈압약');
       await tap(find.text('아침'));
-      expect(find.text('매일'), findsOneWidget); // 새 약은 일곱 요일 모두
+      // 새 약은 일곱 요일 모두, "매일" 스위치가 켜져 있다.
+      bool daily() => tester.widget<Switch>(find.byType(Switch)).value;
+      expect((find.text('매일').evaluate().length, daily()), (1, true));
+      expect(tester.getSize(find.byType(Switch)).height, greaterThanOrEqualTo(48));
+      expect(find.bySemanticsLabel('매일'), findsOneWidget);
+      // 끄면 모두 해제되고 저장할 수 없다. 켜면 모두 고른다.
+      await tap(find.byType(Switch));
+      expect((daily(), find.text('요일을 골라 주세요').evaluate().length), (false, 1));
+      await tester.tap(find.text('저장하기'));
+      await tester.pump();
+      expect(find.text('먹는 요일을 하나 이상 골라 주세요'), findsOneWidget);
+      expect(store.data.meds, isEmpty);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tap(find.text('매일'));
+      expect((daily(), find.text('요일을 골라 주세요').evaluate().length), (true, 0));
+      // 하나라도 빼면 저절로 꺼지고 나머지는 그대로다.
       for (final d in ['화', '목', '토', '일']) {
         await tap(find.bySemanticsLabel('$d요일'));
       }
-      expect(find.text('주 3일'), findsOneWidget);
+      expect((find.text('주 3일').evaluate().length, daily()), (1, false));
+      // 다시 다 고르면 저절로 켜진다.
+      for (final d in ['화', '목', '토', '일']) {
+        await tap(find.bySemanticsLabel('$d요일'));
+      }
+      expect((daily(), find.text('주 3일').evaluate().length), (true, 0));
+      for (final d in ['화', '목', '토', '일']) {
+        await tap(find.bySemanticsLabel('$d요일'));
+      }
       expect(find.textContaining('남았어요'), findsOneWidget);
 
       // 하나도 없으면 저장되지 않고 이유를 알려 준다.
       for (final d in ['월', '수', '금']) {
         await tap(find.bySemanticsLabel('$d요일'));
       }
-      expect(find.text('골라 주세요'), findsOneWidget);
+      expect(find.text('요일을 골라 주세요'), findsOneWidget);
       await tester.tap(find.text('저장하기'));
       await tester.pump();
       expect(find.text('먹는 요일을 하나 이상 골라 주세요'), findsOneWidget);

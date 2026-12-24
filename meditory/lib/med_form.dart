@@ -364,19 +364,43 @@ class _MedFormState extends State<MedForm> {
                         style: hint,
                       ),
                       Padding(
-                        padding: const EdgeInsets.only(top: 18, bottom: 8),
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Row(
                           children: [
-                            Text('먹는 요일', style: ts(s.body, weight: bold)),
-                            _Badge(
-                              _days.isEmpty
-                                  ? '골라 주세요'
-                                  : _days.length == 7
-                                  ? '매일'
-                                  : '주 ${_days.length}일',
-                              on: _days.isNotEmpty,
+                            Expanded(
+                              child: Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 8,
+                                children: [
+                                  Text('먹는 요일', style: ts(s.body, weight: bold)),
+                                  // 일곱 개가 아니면 몇 개를 골랐는지 알려 준다.
+                                  if (_days.isEmpty)
+                                    Text('요일을 골라 주세요', style: ts(s.big ? 15 : 12, color: C.orange))
+                                  else if (_days.length < 7)
+                                    Text('주 ${_days.length}일', style: hint),
+                                ],
+                              ),
+                            ),
+                            // 켜면 일곱 요일 모두, 끄면 모두 해제. 요일을 하나라도 빼면 저절로 꺼진다.
+                            MergeSemantics(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => setState(() => _days = _days.length == 7 ? {} : {...everyDay}),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(minHeight: 48),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text('매일', style: ts(s.body, weight: FontWeight.w500)),
+                                      const SizedBox(width: 6),
+                                      AppSwitch(
+                                        value: _days.length == 7,
+                                        onChanged: (on) => setState(() => _days = on ? {...everyDay} : {}),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
                           ],
                         ),
