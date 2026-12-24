@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 알림 아이콘은 이름으로만 찾아 쓰기 때문에, 릴리스 빌드가 안 쓰는 그림으로 보고 지운다.
+     지워지면 알림이 뜰 때 앱이 죽으므로 남기라고 알려 준다. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_acorn" />
