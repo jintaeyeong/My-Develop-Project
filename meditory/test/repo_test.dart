@@ -410,4 +410,74 @@ void main() {
       });
     }
   });
+
+  group('먹은 시간 고치기', () {
+    test('시간만 바뀌고 남은 양, 복용률, 도토리는 그대로다. 되돌릴 수 있고 다시 열어도 남는다', () async {
+      final dir = await Directory.systemTemp.createTemp('meditory');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/t.db';
+      final repo = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+      final s = await storeWith(repo, stock: 10); // 지금은 09:12
+      await s.take(today, s.data.doses(today).single);
+      ({int stock, bool full, int? percent, String time}) state() => (
+        stock: s.data.meds.single.stock,
+        full: s.data.allTaken(today),
+        percent: s.data.month(2026, 12, today).percent,
+        time: s.data.doses(today).single.log!.time,
+      );
+      final before = state();
+      // 시간대(아침 09:00~12:00) 밖의 시간도 된다. 약은 원래 시간대에 그대로 있다.
+      final undo = await s.setTakenTime(today, s.data.doses(today).single, '07:40');
+      expect(state(), (stock: before.stock, full: true, percent: before.percent, time: '07:40'));
+      expect(s.data.doses(today).single.slot, Slot.morning);
+      await undo();
+      expect(state(), before);
+      await s.setTakenTime(today, s.data.doses(today).single, '08:05');
+      await repo.close();
+      final d = await (await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate)).load();
+      expect((d.doses(today).single.log!.time, d.meds.single.stock), ('08:05', 90));
+    });
+
+    test('오늘은 지금보다 늦은 시간을 적을 수 없다. 지난 날은 아무 시간이나 된다', () async {
+      final s = await storeWith(await memoryRepo()); // 지금은 12월 22일 09:12
+      expect(s.takenTimeError(today, '09:13'), '지금보다 늦은 시간은 저장할 수 없어요');
+      expect(s.takenTimeError(today, '23:59'), isNotNull);
+      expect([s.takenTimeError(today, '09:12'), s.takenTimeError(today, '00:00')], everyElement(isNull));
+      expect(s.takenTimeError('2026-12-21', '23:59'), isNull);
+      expect(s.takenTimeError('2026-12-23', '00:00'), isNotNull);
+    });
+
+    test('지난 날을 나중에 체크하면 고른 시간으로 적힌다. 처음 값은 시간대의 시작, 편할 때는 12:00', () async {
+      final s = await storeWith(await memoryRepo(), slots: [Slot.evening]);
+      expect((s.defaultTakenTime(Slot.evening), s.defaultTakenTime(Slot.anytime)), ('18:00', '12:00'));
+      await s.setTime(Slot.evening, const TimeRange('19:30', '22:00'));
+      expect(s.defaultTakenTime(Slot.evening), '19:30');
+    });
+
+    test('비상약도 날짜는 그대로 두고 시간만 고친다. 간격은 고친 시간으로 다시 본다', () async {
+      var now = at(today, '12:00');
+      final s = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => now);
+      await s.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 4);
+      Med pill() => s.data.rescueMeds.single;
+      // 07:00에 먹은 것을 나중에 적는다.
+      await s.takeRescue(pill(), '두통', at: at(today, '07:00'));
+      expect((s.data.rescues.single.time, pill().stockText), ('07:00', '7정'));
+      expect(s.data.gapNotice(pill(), now), isNull); // 5시간 지남
+
+      // 08:30에 또 먹었다고 적으려 하면 그 시간 기준으로 알린다.
+      expect(
+        s.data.gapNotice(pill(), at(today, '08:30'), isNow: false),
+        '그 전에 먹은 때(07:00)와 1시간 30분 차이예요. 정한 간격은 4시간이에요',
+      );
+      // 06:00처럼 그보다 앞 시간이면 그 전에 먹은 것이 없다.
+      expect(s.data.gapNotice(pill(), at(today, '06:00'), isNow: false), isNull);
+
+      // 07:00을 09:30으로 고치면 지금(12:00) 기준 2시간 30분.
+      final undo = await s.setRescueTime(s.data.rescues.single, '09:30');
+      expect((s.data.rescues.single.day, s.data.rescues.single.time, pill().stockText), (today, '09:30', '7정'));
+      expect(s.data.gapNotice(pill(), now), '마지막으로 먹은 지 2시간 30분 됐어요. 정한 간격은 4시간이에요');
+      await undo();
+      expect((s.data.rescues.single.time, s.data.rescues.single.reason), ('07:00', '두통'));
+    });
+  });
 }

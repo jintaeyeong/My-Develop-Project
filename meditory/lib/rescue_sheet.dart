@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'med_form.dart';
 import 'model.dart';
 import 'store.dart';
+import 'taken_time.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -26,15 +27,27 @@ class _RescueSheet extends StatefulWidget {
 class _RescueSheetState extends State<_RescueSheet> {
   int? _picked;
   String? _reason;
+
+  /// 먹은 시간(오늘의 HH:mm). null이면 지금.
+  String? _time;
   bool _busy = false;
 
   Future<void> _take(Store store, Med med) async {
     if (_busy) return;
     _busy = true;
     final toast = toaster(context), nav = Navigator.of(context);
-    final undo = await store.takeRescue(med, _reason);
+    final undo = await store.takeRescue(med, _reason, at: _time == null ? null : onDay(store.today, _time!));
     nav.pop();
     toast('${med.name} 기록했어요', undo);
+  }
+
+  Future<void> _pickTime(Store store) async {
+    final toast = toaster(context);
+    final picked = await pickClock(context, _time ?? clockText(store.now()), '먹은 시간');
+    if (picked == null) return;
+    final error = store.takenTimeError(store.today, picked);
+    if (error != null) return toast(error, null);
+    setState(() => _time = picked);
   }
 
   void _add() {
@@ -48,6 +61,8 @@ class _RescueSheetState extends State<_RescueSheet> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context), data = store.data, s = Sz.of(context);
     final meds = data.rescueMeds, now = store.now();
+    // 먹었다고 적을 때. 시간을 고쳤으면 간격도 그 시간 기준으로 본다.
+    final at = _time == null ? now : onDay(store.today, _time!);
     // 하나뿐이면 고를 것이 없다.
     final picked = meds.where((m) => m.id == (_picked ?? (meds.length == 1 ? meds.single.id : null))).firstOrNull;
     final sub = ts(s.big ? 16 : 13, color: C.sub);
@@ -102,7 +117,7 @@ class _RescueSheetState extends State<_RescueSheet> {
                     m,
                     on: m.id == picked?.id,
                     last: data.lastRescue(m.id),
-                    notice: data.gapNotice(m, now),
+                    notice: data.gapNotice(m, at, isNow: _time == null),
                     now: now,
                     onTap: () => setState(() {
                       _picked = m.id;
@@ -135,8 +150,23 @@ class _RescueSheetState extends State<_RescueSheet> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  WideButton('지금 먹었어요', color: C.violet, onTap: () => _take(store, picked)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '먹은 시간: ${_time == null ? '지금' : '오늘 $_time'}',
+                          style: ts(s.body, weight: FontWeight.w500),
+                        ),
+                      ),
+                      TextTap('바꾸기', label: '먹은 시간 바꾸기', color: C.violet, weight: bold, onTap: () => _pickTime(store)),
+                    ],
+                  ),
+                  WideButton(
+                    _time == null ? '지금 먹었어요' : '$_time에 먹었어요',
+                    color: C.violet,
+                    onTap: () => _take(store, picked),
+                  ),
                 ],
                 Center(
                   child: TextTap('+ 비상약 추가하기', color: C.violet, size: s.big ? 17 : 14, onTap: _add),

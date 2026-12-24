@@ -58,10 +58,42 @@ class Store extends ChangeNotifier {
     };
   }
 
-  DoseLog _entry(String day, Dose d, {required bool taken}) =>
-      DoseLog(taken: taken, time: logTime(data, day, d.slot, now()), dose: d.med.dose, unit: d.med.unit);
+  DoseLog _entry(String day, Dose d, {required bool taken, String? time}) =>
+      DoseLog(taken: taken, time: time ?? logTime(data, day, d.slot, now()), dose: d.med.dose, unit: d.med.unit);
 
-  Future<Undo> take(String day, Dose d) => _log(day, d, _entry(day, d, taken: true));
+  /// [time]을 주면 그 시간에 먹은 것으로 적는다(지난 날을 나중에 체크할 때).
+  Future<Undo> take(String day, Dose d, {String? time}) => _log(day, d, _entry(day, d, taken: true, time: time));
+
+  /// 지난 날의 약을 체크할 때 처음 보여 줄 시간: 그 시간대의 시작, 편할 때는 12:00.
+  String defaultTakenTime(Slot slot) => data.times[slot]?.start ?? '12:00';
+
+  /// 오늘은 지금보다 늦은 시간에 먹었다고 적을 수 없다. 문제없으면 null.
+  String? takenTimeError(String day, String time) =>
+      day.compareTo(today) > 0 || (day == today && time.compareTo(clockText(now())) > 0)
+      ? '지금보다 늦은 시간은 저장할 수 없어요'
+      : null;
+
+  /// 먹은 시간만 고친다. 남은 양, 복용률, 발자국, 도토리는 그대로다.
+  Future<Undo> setTakenTime(String day, Dose d, String time) async {
+    final old = d.log!.time;
+    await _repo.setLogTime(day, d.med.id, d.slot, time);
+    await refresh();
+    return () async {
+      await _repo.setLogTime(day, d.med.id, d.slot, old);
+      await refresh();
+    };
+  }
+
+  /// 비상약을 먹은 시간을 고친다. 날짜는 그대로다.
+  Future<Undo> setRescueTime(RescueLog log, String time) async {
+    await _repo.setRescueTime(log.id, onDay(log.day, time));
+    await refresh();
+    return () async {
+      await _repo.setRescueTime(log.id, log.at);
+      await refresh();
+    };
+  }
+
   Future<Undo> skip(String day, Dose d) => _log(day, d, _entry(day, d, taken: false));
   Future<Undo> clear(String day, Dose d) => _log(day, d, null);
 
@@ -139,8 +171,9 @@ class Store extends ChangeNotifier {
   }
 
   /// 비상약을 지금 먹었다고 적는다.
-  Future<Undo> takeRescue(Med m, String? reason) async {
-    final log = await _repo.addRescue(m.id, now(), reason);
+  /// [at]을 주면 그때 먹은 것으로 적는다.
+  Future<Undo> takeRescue(Med m, String? reason, {DateTime? at}) async {
+    final log = await _repo.addRescue(m.id, at ?? now(), reason);
     await refresh();
     return () async {
       if (log != null) await _repo.removeRescue(log);

@@ -7,40 +7,67 @@ import 'package:material_ui/material_ui.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// 3초 동안 보이는 안내. [undo]가 있으면 [되돌리기]가 붙는다.
 void showToast(BuildContext context, String message, [Undo? undo]) => toaster(context)(message, undo);
 
+typedef Toaster = void Function(String message, Undo? undo, {VoidCallback? onEditTime});
+
+/// 5초 동안 보이는 안내를 띄우는 함수. 새 안내가 뜨면 앞의 것을 바꾼다.
+/// [undo]가 있으면 [되돌리기]가, onEditTime이 있으면 그 왼쪽에 [시간 수정]이 붙는다.
 /// 저장하는 사이에 약 줄이 사라져도 안내를 띄울 수 있게 미리 잡아 둔다.
-void Function(String message, Undo? undo) toaster(BuildContext context) {
+Toaster toaster(BuildContext context) {
   final messenger = ScaffoldMessenger.of(context), s = Sz.of(context);
-  return (message, undo) => messenger
+  // 화면 낭독기를 쓰는 동안은 버튼을 누를 시간이 모자라지 않게 저절로 닫지 않는다.
+  final keep = MediaQuery.accessibleNavigationOf(context);
+  const buttonColor = Color(0xFFF6CF94);
+  return (message, undo, {onEditTime}) => messenger
     ..removeCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        duration: const Duration(seconds: 3),
+        duration: const Duration(seconds: 5),
+        persist: keep && (undo != null || onEditTime != null),
         behavior: SnackBarBehavior.floating,
         backgroundColor: C.text,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Row(
-            children: [
-              Expanded(
+        // 좁으면 글과 버튼이 두 줄로 나뉜다.
+        content: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                widthFactor: 1,
                 child: Text(message, style: ts(s.button, color: Colors.white)),
               ),
-              if (undo != null)
-                TextTap(
-                  '되돌리기',
-                  color: const Color(0xFFF6CF94),
-                  weight: bold,
-                  onTap: () {
-                    messenger.hideCurrentSnackBar();
-                    undo();
-                  },
-                ),
-            ],
-          ),
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              children: [
+                if (onEditTime != null)
+                  TextTap(
+                    '시간 수정',
+                    color: buttonColor,
+                    weight: bold,
+                    onTap: () {
+                      messenger.hideCurrentSnackBar();
+                      onEditTime();
+                    },
+                  ),
+                if (undo != null)
+                  TextTap(
+                    '되돌리기',
+                    color: buttonColor,
+                    weight: bold,
+                    onTap: () {
+                      messenger.hideCurrentSnackBar();
+                      undo();
+                    },
+                  ),
+              ],
+            ),
+          ],
         ),
       ),
     );

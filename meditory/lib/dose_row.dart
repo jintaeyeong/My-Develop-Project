@@ -2,8 +2,18 @@ import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
 import 'store.dart';
+import 'taken_time.dart';
 import 'theme.dart';
 import 'widgets.dart';
+
+/// 먹은 시간 창을 열어 고친다. 남은 양과 복용률은 바뀌지 않는다.
+Future<void> editTakenTime(BuildContext context, Store store, String day, Dose dose) async {
+  final toast = toaster(context);
+  final time = await askTakenTime(context, name: dose.med.name, day: day, time: dose.log!.time);
+  if (time == null || time == dose.log!.time) return;
+  final undo = await store.setTakenTime(day, dose, time);
+  toast('먹은 시간을 $time(으)로 고쳤어요', undo);
+}
 
 /// 약 줄 하나. 오늘 화면과 기록 화면이 같이 쓴다.
 class DoseRow extends StatelessWidget {
@@ -12,9 +22,23 @@ class DoseRow extends StatelessWidget {
   final Dose dose;
 
   Future<void> _take(BuildContext context, Store store) async {
-    final toast = toaster(context);
-    final undo = await store.take(day, dose);
-    toast(store.data.allTaken(day) ? '도토리 1개를 얻었어요!' : '${dose.med.name} 먹었어요!', undo);
+    final toast = toaster(context), nav = Navigator.of(context);
+    // 지난 날을 나중에 체크하면 지금 시각이 아니라 그때 먹은 시간을 물어본다.
+    String? time;
+    if (day != store.today) {
+      time = await askTakenTime(context, name: dose.med.name, day: day, time: store.defaultTakenTime(dose.slot));
+      if (time == null) return;
+    }
+    final undo = await store.take(day, dose, time: time);
+    toast(
+      store.data.allTaken(day) ? '도토리 1개를 얻었어요!' : '${dose.med.name} 먹었어요!',
+      undo,
+      // 늦게 체크했을 때 바로 고칠 수 있게 한다. 약 줄이 자리를 옮겨도 열리도록 지금 기록을 다시 찾는다.
+      onEditTime: () {
+        final now = store.data.doses(day).where((d) => d.med.id == dose.med.id && d.slot == dose.slot && d.taken);
+        if (nav.mounted && now.isNotEmpty) editTakenTime(nav.context, store, day, now.first);
+      },
+    );
   }
 
   Future<void> _skip(BuildContext context, Store store) async {
@@ -49,17 +73,11 @@ class DoseRow extends StatelessWidget {
     final desc = dose.taken
         ? '${log!.time} 복용 · ${doseLabel(log.dose, log.unit)}'
         : '${m.perDayText} · ${m.doseText} · ${m.meal}${log == null ? '' : ' · 건너뜀'}';
-    final stacked = dose.pending && Sz.stacked(context);
 
+    // 버튼이 둘인 줄(복용 전, 복용함)은 글씨가 크거나 화면이 좁으면 버튼을 아랫줄로 내린다.
+    final stacked = (log == null || log.taken) && (Sz.stacked(context) || MediaQuery.sizeOf(context).width < 350);
     final info = MergeSemantics(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(m.name, style: ts(s.name, weight: bold)),
-          Text(desc, style: ts(s.desc, color: C.sub)),
-        ],
-      ),
+      child: TakenInfo(name: m.name, desc: desc),
     );
     final buttons = switch (log) {
       null => [
@@ -67,6 +85,11 @@ class DoseRow extends StatelessWidget {
         PillButton('복용', label: '${m.name} 복용', onTap: () => _take(context, store)),
       ],
       DoseLog(taken: true) => [
+        TextTap(
+          '시간 수정',
+          label: '${m.name} 먹은 시간 ${log.time} 수정',
+          onTap: () => editTakenTime(context, store, day, dose),
+        ),
         Tap(
           label: '${m.name} 먹었어요, 누르면 기록 지우기',
           onTap: () => _clear(context, store),
@@ -113,7 +136,11 @@ class DoseRow extends StatelessWidget {
                     ),
                     const SizedBox(width: 12),
                     Expanded(child: info),
-                    if (!stacked) ...[const SizedBox(width: 6), ...buttons],
+                    if (!stacked) ...[
+                      const SizedBox(width: 6),
+                      buttons.first,
+                      if (buttons.length > 1) ...[const SizedBox(width: 6), buttons.last],
+                    ],
                   ],
                 ),
                 if (stacked)
@@ -134,10 +161,37 @@ class DoseRow extends StatelessWidget {
   }
 }
 
+/// 약 이름과 그 아래 설명.
+class TakenInfo extends StatelessWidget {
+  const TakenInfo({super.key, required this.name, required this.desc});
+  final String name, desc;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(name, style: ts(s.name, weight: bold)),
+        Text(desc, style: ts(s.desc, color: C.sub)),
+      ],
+    );
+  }
+}
+
 /// 비상약을 먹은 기록 한 줄. [취소]는 먹은 기록 지우기와 같은 확인 창을 거친다.
 class RescueRow extends StatelessWidget {
   const RescueRow(this.log, {super.key});
   final RescueLog log;
+
+  Future<void> _editTime(BuildContext context) async {
+    final store = StoreScope.of(context), toast = toaster(context);
+    final time = await askTakenTime(context, name: log.name, day: log.day, time: log.time);
+    if (time == null || time == log.time) return;
+    final undo = await store.setRescueTime(log, time);
+    toast('먹은 시간을 $time(으)로 고쳤어요', undo);
+  }
 
   Future<void> _cancel(BuildContext context) async {
     final store = StoreScope.of(context), toast = toaster(context);
@@ -157,6 +211,12 @@ class RescueRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Sz.of(context);
+    final stacked = Sz.stacked(context) || MediaQuery.sizeOf(context).width < 350;
+    final buttons = [
+      TextTap('시간 수정', label: '${log.name} 먹은 시간 ${log.time} 수정', onTap: () => _editTime(context)),
+      const SizedBox(width: 6),
+      TextTap('취소', label: '${log.name} ${log.time} 기록 취소', onTap: () => _cancel(context)),
+    ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 11),
       child: Semantics(
@@ -166,30 +226,35 @@ class RescueRow extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(14, 5, 6, 5),
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: s.rowHeight - 10),
-            child: Row(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const KitBadge(),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: MergeSemantics(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(log.name, style: ts(s.name, weight: bold)),
-                        Text(
-                          [
+                if (stacked) const SizedBox(height: 7),
+                Row(
+                  children: [
+                    const KitBadge(),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: MergeSemantics(
+                        child: TakenInfo(
+                          name: log.name,
+                          desc: [
                             '${log.time} 복용',
                             if (log.reason != null) log.reason!,
                             doseLabel(log.dose, log.unit),
                           ].join(' · '),
-                          style: ts(s.desc, color: C.sub),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                    if (!stacked) ...buttons,
+                  ],
                 ),
-                TextTap('취소', label: '${log.name} ${log.time} 기록 취소', onTap: () => _cancel(context)),
+                if (stacked)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(alignment: WrapAlignment.end, children: buttons),
+                  ),
               ],
             ),
           ),

@@ -52,7 +52,7 @@ void main() {
     return store;
   }
 
-  testWidgets('복용 → 지우기 확인 창 → 되돌리기, 안내는 3초 뒤 사라진다', (tester) async {
+  testWidgets('복용 → 지우기 확인 창 → 되돌리기, 안내는 5초 뒤 사라진다', (tester) async {
     final store = await start(tester, names: ['비타민D']);
     await tester.tap(find.text('복용'));
     await tester.pumpAndSettle();
@@ -80,9 +80,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('기록 지우기'));
     await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 500)); // 안내가 다 올라온 뒤부터 5초
+    await tester.pump(const Duration(seconds: 4));
     expect(find.text('되돌리기'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(find.text('되돌리기'), findsNothing);
   });
@@ -551,6 +552,170 @@ void main() {
     });
   });
 
+  group('먹은 시간 고치기', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> waitToast(WidgetTester tester) async {
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+    }
+
+    /// 시계 창에서 숫자로 시간을 적는다.
+    Future<void> pickTime(WidgetTester tester, String hour, String minute) async {
+      await tester.tap(find.byIcon(Icons.keyboard_outlined));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(of: find.byType(TimePickerDialog), matching: find.byType(TextField));
+      await tester.enterText(fields.first, hour);
+      await tester.enterText(fields.last, minute);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('확인'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('확인'));
+      await tester.pumpAndSettle();
+    }
+
+    for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+      testWidgets('복용한 줄과 안내의 [시간 수정]: 늦은 시간은 막고, 고치고, 되돌린다 (크게 보기 $big, 폭 $width)', (tester) async {
+        final store = await start(tester, names: ['비타민D', '마그네슘'], big: big, width: width); // 지금 09:12
+        // 복용 전 줄에는 [시간 수정]이 없다.
+        expect(find.text('시간 수정'), findsNothing);
+        await tap(tester, find.bySemanticsLabel('비타민D 복용'));
+        // 줄에 하나, 안내에 하나. 안내에는 [되돌리기]도 같이 있다.
+        expect(find.text('시간 수정'), findsNWidgets(2));
+        expect(find.text('되돌리기'), findsOneWidget);
+        final button = tester.getSize(find.bySemanticsLabel('비타민D 먹은 시간 09:12 수정'));
+        expect((button.width >= 48, button.height >= 48), (true, true));
+
+        // 안내의 [시간 수정]으로 창을 연다.
+        await tester.tap(find.text('시간 수정').last);
+        await tester.pumpAndSettle();
+        expect(find.text('먹은 시간'), findsOneWidget);
+        expect((find.text('비타민D').evaluate().isNotEmpty, find.text('09:12').evaluate().length), (true, 1));
+        await tester.tap(find.bySemanticsLabel('먹은 시간 09:12, 누르면 바꾸기'));
+        await tester.pumpAndSettle();
+        await pickTime(tester, '10', '30');
+        await tester.tap(find.text('저장'));
+        await tester.pumpAndSettle();
+        expect(find.text('지금보다 늦은 시간은 저장할 수 없어요'), findsOneWidget);
+        expect(store.data.doses(today).first.log!.time, '09:12');
+
+        // 시간대(09:00~12:00) 밖이어도 된다.
+        await tester.tap(find.bySemanticsLabel('먹은 시간 10:30, 누르면 바꾸기'));
+        await tester.pumpAndSettle();
+        await pickTime(tester, '08', '05');
+        await tester.tap(find.text('저장'));
+        await tester.pumpAndSettle();
+        expect(find.text('08:05 복용 · 1정'), findsOneWidget);
+        expect((store.data.meds.first.stockText, store.data.doses(today).first.slot), ('29정', Slot.morning));
+        expect(find.text('오늘 1 / 2번 먹었어요'), findsOneWidget);
+        expect(find.text('먹은 시간을 08:05(으)로 고쳤어요'), findsOneWidget);
+        await tester.tap(find.text('되돌리기'));
+        await tester.pumpAndSettle();
+        expect(find.text('09:12 복용 · 1정'), findsOneWidget);
+
+        // 줄의 [시간 수정]으로도 열리고, 그만두면 그대로다. 지우기 확인 창에는 고친 시간이 보인다.
+        await tap(tester, find.bySemanticsLabel('비타민D 먹은 시간 09:12 수정'));
+        await tester.tap(find.bySemanticsLabel('먹은 시간 09:12, 누르면 바꾸기'));
+        await tester.pumpAndSettle();
+        await pickTime(tester, '07', '00');
+        await tester.tap(find.text('그만두기'));
+        await tester.pumpAndSettle();
+        expect(store.data.doses(today).first.log!.time, '09:12');
+        await tap(tester, find.bySemanticsLabel('비타민D 먹은 시간 09:12 수정'));
+        await tester.tap(find.bySemanticsLabel('먹은 시간 09:12, 누르면 바꾸기'));
+        await tester.pumpAndSettle();
+        await pickTime(tester, '07', '00');
+        await tester.tap(find.text('저장'));
+        await tester.pumpAndSettle();
+        await waitToast(tester);
+        await tap(tester, find.bySemanticsLabel('비타민D 먹었어요, 누르면 기록 지우기'));
+        expect(find.text('오늘 07:00에 먹은 기록이 사라져요.'), findsOneWidget);
+        await tester.tap(find.text('그대로 두기'));
+        await tester.pumpAndSettle();
+
+        // 건너뛴 줄에는 [시간 수정]이 없다.
+        await tap(tester, find.bySemanticsLabel('마그네슘 건너뛰기'));
+        expect(find.text('시간 수정'), findsOneWidget);
+      });
+    }
+
+    testWidgets('지난 날을 체크하면 먼저 시간을 묻는다. 처음 값은 그 시간대의 시작', (tester) async {
+      final store = await start(tester, names: []);
+      await store.saveMed(
+        null,
+        name: '비타민D',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 300,
+        slots: [Slot.evening],
+        start: '2026-12-15',
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('기록'));
+      await tap(tester, find.text('21'));
+      await tap(tester, find.bySemanticsLabel('비타민D 복용'));
+      expect(find.text('먹은 시간'), findsOneWidget);
+      expect(find.text('18:00'), findsOneWidget);
+      expect(find.text('12월 21일 월요일'), findsOneWidget);
+      // 그만두면 기록하지 않는다.
+      await tester.tap(find.text('그만두기'));
+      await tester.pumpAndSettle();
+      expect(store.data.doses('2026-12-21').single.pending, isTrue);
+
+      await tap(tester, find.bySemanticsLabel('비타민D 복용'));
+      await tester.tap(find.bySemanticsLabel('먹은 시간 18:00, 누르면 바꾸기'));
+      await tester.pumpAndSettle();
+      await pickTime(tester, '21', '40'); // 지난 날은 지금(09:12)보다 늦은 시각도 된다
+      await tester.tap(find.text('저장'));
+      await tester.pumpAndSettle();
+      expect(store.data.doses('2026-12-21').single.log!.time, '21:40');
+      expect(find.text('21:40 복용 · 1정'), findsOneWidget);
+    });
+
+    testWidgets('비상약: 줄의 [시간 수정]과, 시트에서 먹은 시간을 바꾸면 간격도 다시 본다', (tester) async {
+      var now = at(today, '12:00');
+      final store = await start(tester, names: ['비타민D'], clock: () => now);
+      await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 4);
+      await store.takeRescue(store.data.rescueMeds.single, null, at: at(today, '07:00'));
+      await tester.pumpAndSettle();
+
+      await tap(tester, find.bySemanticsLabel('비상약 기록하기'));
+      expect(find.text('먹은 시간: 지금'), findsOneWidget);
+      expect(find.textContaining('정한 간격은'), findsNothing); // 5시간 지남
+      await tap(tester, find.text('바꾸기'));
+      await pickTime(tester, '13', '00');
+      expect(find.text('지금보다 늦은 시간은 저장할 수 없어요'), findsOneWidget);
+      await waitToast(tester);
+      await tap(tester, find.text('바꾸기'));
+      await pickTime(tester, '08', '30');
+      expect(find.text('먹은 시간: 오늘 08:30'), findsOneWidget);
+      expect(find.text('그 전에 먹은 때(07:00)와 1시간 30분 차이예요. 정한 간격은 4시간이에요'), findsOneWidget);
+      await tap(tester, find.text('08:30에 먹었어요'));
+      expect(store.data.rescues.map((r) => r.time), ['07:00', '08:30']);
+      await waitToast(tester);
+
+      // 줄의 [시간 수정]은 [취소] 왼쪽에 있다.
+      final edit = find.bySemanticsLabel('두통약 먹은 시간 08:30 수정'), cancel = find.bySemanticsLabel('두통약 08:30 기록 취소');
+      expect(tester.getCenter(edit).dx, lessThan(tester.getCenter(cancel).dx));
+      await tap(tester, edit);
+      await tester.tap(find.bySemanticsLabel('먹은 시간 08:30, 누르면 바꾸기'));
+      await tester.pumpAndSettle();
+      await pickTime(tester, '11', '15');
+      await tester.tap(find.text('저장'));
+      await tester.pumpAndSettle();
+      expect(
+        (store.data.rescues.last.time, store.data.rescues.last.day, store.data.rescueMeds.single.stockText),
+        ('11:15', today, '6정'),
+      );
+    });
+  });
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);
@@ -757,6 +922,8 @@ void main() {
       await tester.tap(find.text('복용').first);
       await tester.pumpAndSettle();
       nameIsWhole();
+      await tester.pump(const Duration(seconds: 6)); // 안내가 버튼을 가리지 않게 사라진 뒤에
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('먹었어요').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('먹었어요').first);

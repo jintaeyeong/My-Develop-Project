@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
 import 'store.dart';
+import 'taken_time.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -13,17 +14,8 @@ class TimeEditor extends StatelessWidget {
     final store = StoreScope.of(context);
     final old = store.data.times[slot]!;
     final from = start ? old.start : old.end;
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: int.parse(from.substring(0, 2)), minute: int.parse(from.substring(3))),
-      helpText: '${slot.label} ${start ? '시작' : '끝'} 시간',
-      confirmText: '확인',
-      cancelText: '닫기',
-      builder: (context, child) =>
-          MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!),
-    );
-    if (picked == null || !context.mounted) return;
-    final text = clockText(DateTime(2000, 1, 1, picked.hour, picked.minute));
+    final text = await pickClock(context, from, '${slot.label} ${start ? '시작' : '끝'} 시간');
+    if (text == null || !context.mounted) return;
     final next = start ? TimeRange(text, old.end) : TimeRange(old.start, text);
     if (!next.valid) {
       showToast(context, '끝나는 시간이 시작보다 늦어야 해요');

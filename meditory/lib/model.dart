@@ -65,6 +65,12 @@ String addDays(String key, int n) {
   return dayKey(DateTime(d.year, d.month, d.day + n));
 }
 
+/// 그날([day])의 그 시각(`HH:mm`).
+DateTime onDay(String day, String time) {
+  final d = dayDate(day);
+  return DateTime(d.year, d.month, d.day, int.parse(time.substring(0, 2)), int.parse(time.substring(3)));
+}
+
 String clockText(DateTime d) => '${_two(d.hour)}:${_two(d.minute)}';
 String shortDate(String key) {
   final d = dayDate(key);
@@ -306,22 +312,26 @@ class AppData {
       if (r.day == day) r,
   ];
 
-  /// 그 비상약을 마지막으로 먹은 때.
-  DateTime? lastRescue(int medId) {
+  /// 그 비상약을 마지막으로 먹은 때. [before]를 주면 그 전에 먹은 것 가운데서 찾는다.
+  DateTime? lastRescue(int medId, {DateTime? before}) {
     DateTime? last;
     for (final r in rescues) {
-      if (r.medId == medId && (last == null || r.at.isAfter(last))) last = r.at;
+      if (r.medId != medId || (before != null && r.at.isAfter(before))) continue;
+      if (last == null || r.at.isAfter(last)) last = r.at;
     }
     return last;
   }
 
   /// 정한 간격이 아직 지나지 않았으면 사실만 알린다. 먹어도 되는지는 판단하지 않는다.
-  String? gapNotice(Med m, DateTime now) {
-    final last = lastRescue(m.id);
+  /// [at]은 먹었다고 적으려는 때. [isNow]가 아니면(시간을 고쳤으면) 그 시간 기준으로 말한다.
+  String? gapNotice(Med m, DateTime at, {bool isNow = true}) {
+    final last = lastRescue(m.id, before: at);
     if (m.gap <= 0 || last == null) return null;
-    final since = now.difference(last);
-    if (since.isNegative || since >= Duration(hours: m.gap)) return null;
-    return '마지막으로 먹은 지 ${spanText(since)} 됐어요. 정한 간격은 ${m.gap}시간이에요';
+    final since = at.difference(last);
+    if (since >= Duration(hours: m.gap)) return null;
+    return isNow
+        ? '마지막으로 먹은 지 ${spanText(since)} 됐어요. 정한 간격은 ${m.gap}시간이에요'
+        : '그 전에 먹은 때(${clockText(last)})와 ${spanText(since)} 차이예요. 정한 간격은 ${m.gap}시간이에요';
   }
 
   /// "오늘 14:20", "어제 23:50", "12월 20일 09:00".

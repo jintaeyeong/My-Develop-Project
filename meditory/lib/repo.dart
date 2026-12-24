@@ -305,6 +305,17 @@ CREATE TABLE rescue_logs(
     return prev;
   }
 
+  /// 먹은 시간만 고친다. 남은 양과 먹었는지는 그대로다.
+  Future<void> setLogTime(String day, int medId, Slot slot, String time) => _db.update(
+    'dose_logs',
+    {'time': time},
+    where: 'med_id = ? AND day = ? AND slot = ?',
+    whereArgs: [medId, day, slot.name],
+  );
+
+  Future<void> setRescueTime(int id, DateTime at) =>
+      _db.update('rescue_logs', {'at': at.millisecondsSinceEpoch}, where: 'id = ?', whereArgs: [id]);
+
   /// 아직 기록이 없는 것만 한꺼번에 먹은 걸로 남긴다. 새로 남긴 것을 돌려준다.
   Future<List<Dose>> takeAll(String day, List<Dose> doses, String time) => _db.transaction((t) async {
     final done = <Dose>[];
