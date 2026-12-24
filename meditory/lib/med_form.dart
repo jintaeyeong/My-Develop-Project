@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -182,6 +183,38 @@ class _MedFormState extends State<MedForm> {
     );
     if (amount == null || !mounted) return;
     setState(() => _stock.text = amountText((_stockValue ?? 0) + amount));
+  }
+
+  final _summaryKey = GlobalKey(), _moreEndKey = GlobalKey();
+
+  /// 접힌 칸을 펼치거나 접는다. 펼치면 새로 나온 칸들이 저장하기 버튼에 가리지 않게 아래로 내린다.
+  /// 접을 때는 따로 움직이지 않는다.
+  Future<void> _toggleMore() async {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final still = MediaQuery.disableAnimationsOf(context);
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _more = !_more);
+    if (!_more) return;
+    // 키보드가 열려 있었으면 닫힌 뒤의 화면 크기로 잰다.
+    if (keyboard) await Future<void>.delayed(const Duration(milliseconds: 300));
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !_more || !_scroll.hasClients) return;
+    final summary = _summaryKey.currentContext?.findRenderObject();
+    final end = _moreEndKey.currentContext?.findRenderObject();
+    if (summary is! RenderBox || end is! RenderBox) return;
+    final RenderObject? view = RenderAbstractViewport.maybeOf(summary);
+    if (view is! RenderBox) return;
+    final top = view.localToGlobal(Offset.zero).dy, bottom = top + view.size.height;
+    // 펼친 내용이 이미 다 보이면 움직이지 않는다.
+    final hidden = end.localToGlobal(Offset.zero).dy + 16 - bottom;
+    if (hidden <= 0) return;
+    // 누른 요약 칸이 화면 위로 밀려나지 않는 데까지만 내린다(바로 다시 접을 수 있게).
+    final room = summary.localToGlobal(Offset.zero).dy - top - 8;
+    final by = hidden < room ? hidden : room;
+    if (by <= 0) return;
+    final to = (_scroll.offset + by).clamp(0.0, _scroll.position.maxScrollExtent);
+    if (still) return _scroll.jumpTo(to);
+    await _scroll.animateTo(to, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
   }
 
   void _goTo(GlobalKey key) => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -833,7 +866,8 @@ class _MedFormState extends State<MedForm> {
                           // 자주 안 바꾸는 칸은 한 줄 요약으로 접어 둔다. 누르면 펼쳐진다.
                           Tap(
                             label: '먹는 요일, 시작하는 날, 식사: $summary. ${_more ? '누르면 접기' : '누르면 펼치기'}',
-                            onTap: () => setState(() => _more = !_more),
+                            key: _summaryKey,
+                            onTap: _toggleMore,
                             child: Container(
                               width: double.infinity,
                               constraints: const BoxConstraints(minHeight: 48),
@@ -948,6 +982,7 @@ class _MedFormState extends State<MedForm> {
                               ],
                             ),
                             ...placeField,
+                            SizedBox(key: _moreEndKey, height: 0),
                           ],
                         ],
                         if (_rescue) ...placeField,

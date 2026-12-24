@@ -2876,6 +2876,77 @@ void main() {
     expect(icons(), Brightness.dark);
   });
 
+  for (final (big, still) in [(false, false), (true, false), (false, true)]) {
+    testWidgets('접힌 칸을 펼치면 새로 나온 칸이 보이게 아래로 내린다 (크게 보기 $big, 움직임 줄이기 $still)', (tester) async {
+      final store = await start(tester, names: [], big: big, height: 640);
+      await store.saveMed(
+        null,
+        name: '혈압약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 100,
+        slots: [Slot.morning],
+        start: '2026-12-15',
+      );
+      await tester.pumpAndSettle();
+      if (still) {
+        tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+          disableAnimations: true,
+        );
+        addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      }
+      await tester.tap(find.text('약통'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('혈압약'));
+      await tester.pumpAndSettle();
+      final summary = find.text('매일 · 12월 15일부터 · 식후');
+      final scroll = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView).last).controller!;
+      final view = tester.getRect(find.byType(SingleChildScrollView).last);
+      await tester.ensureVisible(summary);
+      await tester.pumpAndSettle();
+      final before = scroll.offset;
+
+      await tester.tap(summary);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      if (still) {
+        expect(scroll.offset, greaterThan(before)); // 바로 이동
+      } else {
+        expect(scroll.offset, lessThan(scroll.position.maxScrollExtent + 1)); // 부드럽게 가는 중
+      }
+      await tester.pumpAndSettle();
+      expect(scroll.offset, greaterThan(before));
+      // 누른 요약 칸은 화면 안(위쪽)에 남아 바로 다시 접을 수 있다.
+      final at = tester.getRect(summary);
+      expect(at.top, greaterThanOrEqualTo(view.top));
+      expect(at.bottom, lessThan(view.center.dy));
+      // 요일 칸이 저장하기 버튼에 가리지 않고 보인다.
+      expect(tester.getRect(find.bySemanticsLabel('월요일')).bottom, lessThanOrEqualTo(view.bottom));
+      expect(find.bySemanticsLabel('월요일').hitTestable(), findsOneWidget);
+
+      // 접을 때는 따로 스크롤하지 않는다(내용이 줄어 끝에 맞춰지는 것만).
+      final opened = scroll.offset;
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(scroll.offset, lessThanOrEqualTo(opened));
+      expect(summary.hitTestable(), findsOneWidget);
+    });
+  }
+
+  testWidgets('펼친 내용이 이미 다 보이면 움직이지 않는다. 빠진 칸 때문에 펼쳐질 때는 그 칸으로 간다', (tester) async {
+    final store = await start(tester, names: [], height: 1800);
+    await store.saveMed(null, name: '혈압약', dose: 10, unit: '정', meal: '식후', stock: 100, slots: [Slot.morning]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('약통'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('혈압약'));
+    await tester.pumpAndSettle();
+    final scroll = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView).last).controller!;
+    await unfold(tester);
+    expect(scroll.offset, 0);
+  });
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);
