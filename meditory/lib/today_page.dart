@@ -82,7 +82,7 @@ class TodayPage extends StatelessWidget {
                         ? (doses.isEmpty ? '이날은 드실 약이 없어요' : '이날 먹을 약은 ${doses.length}번이에요')
                         : doses.isEmpty
                         ? (data.activeMeds.isEmpty
-                              ? '평소 먹는 약은 없어요'
+                              ? '평소 먹는 약과 영양제는 없어요'
                               : isToday
                               ? '오늘은 드실 약이 없어요'
                               : '드실 약이 없는 날이에요')
@@ -113,7 +113,7 @@ class TodayPage extends StatelessWidget {
         if (data.activeMeds.isEmpty && !future) ...[
           const SizedBox(height: 28),
           Text(
-            '평소 먹는 약은 아래 "약통"에서\n추가할 수 있어요',
+            '평소 먹는 약과 영양제는\n아래 "약통"에서 추가할 수 있어요',
             textAlign: TextAlign.center,
             style: ts(s.big ? 17 : 14, color: C.sub, height: 1.5),
           ),
@@ -126,7 +126,7 @@ class TodayPage extends StatelessWidget {
               PlannedRow(
                 d,
                 key: ValueKey(('planned', day, d.med.id, d.slot)),
-                desc: '${d.med.perDayText} · ${d.med.doseText} · ${d.med.meal}',
+                desc: '${d.med.supplement ? '영양제 · ' : ''}${d.med.perDayText} · ${d.med.doseText} · ${d.med.meal}',
               )
             else
               DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
@@ -276,7 +276,7 @@ class _Empty extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          '드시는 약을 담아 주시면\n시간 맞춰 챙겨 드릴게요',
+          '드시는 약과 영양제를 담아 주시면\n시간 맞춰 챙겨 드릴게요',
           textAlign: TextAlign.center,
           style: ts(s.big ? 19 : 15, color: C.sub, height: 1.6),
         ),

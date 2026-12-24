@@ -14,9 +14,10 @@ enum Slot {
   static const timedSlots = [morning, lunch, evening];
 }
 
-/// [daily]는 평소 먹는 약, [asNeeded]는 아플 때만 먹는 비상약.
+/// [daily]는 평소 먹는 약, [asNeeded]는 아플 때만 먹는 비상약, [supplement]는 영양제.
+/// 영양제는 평소 먹는 약과 똑같이 동작하고(먹는 때, 알림, 발자국, 도토리) 보이는 묶음과 표시만 다르다.
 /// 비상약은 먹는 때와 알림이 없고 복용률, 발자국, 도토리에 세지 않는다.
-enum MedKind { daily, asNeeded }
+enum MedKind { daily, asNeeded, supplement }
 
 /// 비상약을 다시 먹기까지의 간격(시간). 0은 없음. 사용자가 고르고, 앱은 알려 주기만 한다.
 const gapChoices = [0, 4, 6, 8, 24];
@@ -181,6 +182,7 @@ class Med {
 
   bool get active => endedOn == null;
   bool get rescue => kind == MedKind.asNeeded;
+  bool get supplement => kind == MedKind.supplement;
 
   /// 비상약은 세 번 먹을 양 이하로 남으면 곧 떨어진다고 알린다.
   bool get rescueLow => stock <= dose * 3;
@@ -191,7 +193,7 @@ class Med {
   String get startDay => schedules.isEmpty ? '' : schedules.first.from;
 
   List<Slot> slotsOn(String day) {
-    if (kind != MedKind.daily) return const [];
+    if (rescue) return const [];
     if (endedOn != null && day.compareTo(endedOn!) >= 0) return const [];
     Schedule? at;
     for (final s in schedules) {
@@ -361,9 +363,20 @@ class AppData {
   /// 처음 켠 사람에게만 온보딩을 보여 준다. 이미 약이나 기록이 있으면 건너뛴다.
   bool get needsOnboarding => !onboarded && meds.isEmpty && logs.isEmpty && rescues.isEmpty;
 
+  /// 때맞춰 먹는 것 모두: 평소 먹는 약과 영양제.
   List<Med> get activeMeds => [
     for (final m in meds)
-      if (m.active && m.kind == MedKind.daily) m,
+      if (m.active && !m.rescue) m,
+  ];
+
+  List<Med> get dailyMeds => [
+    for (final m in activeMeds)
+      if (!m.supplement) m,
+  ];
+
+  List<Med> get supplements => [
+    for (final m in activeMeds)
+      if (m.supplement) m,
   ];
 
   List<Med> get rescueMeds => [
@@ -415,7 +428,8 @@ class AppData {
     final dayLogs = logs[day] ?? const {};
     return [
       for (final s in Slot.values)
-        for (final m in meds)
+        // 같은 때 안에서는 약을 먼저, 영양제를 나중에 둔다.
+        for (final m in [...meds.where((m) => !m.supplement), ...meds.where((m) => m.supplement)])
           // 먹는 때나 시작하는 날을 바꾸거나 약을 지워도, 이미 남긴 기록(먹음, 건너뜀)은 그대로 보이고 센다.
           if (m.slotsOn(day).contains(s) || dayLogs[(m.id, s)] != null) Dose(m, s, dayLogs[(m.id, s)]),
     ];

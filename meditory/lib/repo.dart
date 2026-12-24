@@ -214,6 +214,7 @@ CREATE TABLE rescue_logs(
   /// 약의 id와 실제로 채운 것을 돌려준다.
   Future<(int, List<(String, Slot)>)> saveDailyMed({
     int? id,
+    MedKind kind = MedKind.daily,
     required String name,
     required int dose,
     required String unit,
@@ -222,8 +223,9 @@ CREATE TABLE rescue_logs(
     required List<Schedule> schedules,
     List<(String, Slot, String)> fill = const [],
   }) => _db.transaction((t) async {
-    final row = {'name': name, 'dose': dose, 'unit': unit, 'meal': meal, 'stock': ?stock};
-    final medId = id ?? await t.insert('meds', {...row, 'kind': MedKind.daily.name});
+    // 평소 먹는 약과 영양제는 서로 바꿀 수 있다. 기록과 남은 양은 그대로다.
+    final row = {'kind': kind.name, 'name': name, 'dose': dose, 'unit': unit, 'meal': meal, 'stock': ?stock};
+    final medId = id ?? await t.insert('meds', row);
     if (id != null) await t.update('meds', row, where: 'id = ?', whereArgs: [id]);
     await t.delete('schedules', where: 'med_id = ?', whereArgs: [medId]);
     final batch = t.batch();

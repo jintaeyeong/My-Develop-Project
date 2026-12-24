@@ -16,7 +16,7 @@ class MedsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final data = StoreScope.of(context).data;
-    final meds = data.activeMeds, rescues = data.rescueMeds;
+    final meds = data.dailyMeds, supplements = data.supplements, rescues = data.rescueMeds;
     return CapPage(
       title: '내 약통',
       below: '약이 떨어지기 전에 미리 알려 드려요',
@@ -25,6 +25,10 @@ class MedsPage extends StatelessWidget {
         const SectionTitle('평소 먹는 약'),
         for (final m in meds) _MedCard(m, key: ValueKey(m.id)),
         _AddButton('+ 평소 먹는 약 추가', color: C.chestnut, onTap: () => MedForm.open(context)),
+        const SizedBox(height: 14),
+        const SectionTitle('영양제'),
+        for (final m in supplements) _MedCard(m, key: ValueKey(m.id)),
+        _AddButton('+ 영양제 추가', color: C.olive, onTap: () => MedForm.open(context, null, MedKind.supplement)),
         const SizedBox(height: 14),
         const SectionTitle('비상약', note: '필요할 때만'),
         for (final m in rescues) _RescueCard(m, key: ValueKey(m.id)),
@@ -86,7 +90,7 @@ class _MedCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const PillBadge(done: true),
+                  PillBadge(done: true, supplement: med.supplement),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(

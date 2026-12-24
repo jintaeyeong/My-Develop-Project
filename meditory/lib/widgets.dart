@@ -328,15 +328,25 @@ class _PillPainter extends CustomPainter {
 
 /// 약 줄 앞의 동그란 알약 그림.
 class PillBadge extends StatelessWidget {
-  const PillBadge({super.key, this.done = false});
+  const PillBadge({super.key, this.done = false, this.supplement = false});
   final bool done;
+
+  /// 영양제는 올리브색 잎으로 구분한다.
+  final bool supplement;
 
   @override
   Widget build(BuildContext context) => Container(
     width: 38,
     height: 38,
-    decoration: BoxDecoration(shape: BoxShape.circle, color: done ? C.kernel : C.orangeSoft),
-    child: Center(child: PillIcon(color: done ? C.chestnut : C.acorn)),
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: supplement ? C.oliveSoft : (done ? C.kernel : C.orangeSoft),
+    ),
+    child: Center(
+      child: supplement
+          ? const Icon(Icons.eco_outlined, size: 22, color: C.olive)
+          : PillIcon(color: done ? C.chestnut : C.acorn),
+    ),
   );
 }
 

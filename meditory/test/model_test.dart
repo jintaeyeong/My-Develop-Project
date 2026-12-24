@@ -81,6 +81,29 @@ void main() {
     expect(m.slotsOn('2026-12-15'), isEmpty);
   });
 
+  test('영양제는 평소 먹는 약과 똑같이 센다: 먹을 약, 발자국, 도토리. 같은 때 안에서는 약이 먼저', () {
+    final extra = med(1, [Slot.morning], kind: MedKind.supplement), pill = med(2, [Slot.morning]);
+    final rescue = med(3, [], kind: MedKind.asNeeded);
+    final d = AppData(
+      meds: [extra, pill, rescue],
+      logs: {
+        today: {(2, Slot.morning): tookIt},
+      },
+    );
+    expect(d.doses(today).map((x) => x.med.id), [2, 1]);
+    expect((d.activeMeds.length, d.dailyMeds.single.id, d.supplements.single.id, d.rescueMeds.single.id), (2, 2, 1, 3));
+    // 영양제를 안 먹었으면 그날은 다 먹은 날이 아니다.
+    expect((d.allTaken(today), d.mark(today, today)), (false, DayMark.part));
+    final all = AppData(
+      meds: [extra, pill],
+      logs: {
+        today: {(1, Slot.morning): tookIt, (2, Slot.morning): tookIt},
+      },
+    );
+    expect((all.allTaken(today), all.mark(today, today)), (true, DayMark.full));
+    expect(extra.supply(today).text, '1월 20일까지 먹을 수 있어요 (30일분)');
+  });
+
   group('언제까지 먹을 수 있는지', () {
     // today = 12월 22일 화요일
     test('마지막 날과, 하루치를 다 먹는 날의 수(일분)를 적는다', () {
@@ -417,6 +440,23 @@ void main() {
       final later = of(planAlarms(d, at(today, '18:01')), Slot.evening);
       expect(later.every((a) => a.weekly), isTrue);
       expect(later.map((a) => a.at), contains(at('2026-12-29', '18:00')));
+    });
+
+    test('영양제: 영양제만 있으면 "영양제 드실 시간", 섞여 있으면 "약과 영양제". 이름을 숨기면 종류도 숨긴다', () {
+      final pill = med(1, [Slot.morning, Slot.evening]);
+      final extra = med(2, [Slot.morning, Slot.lunch], kind: MedKind.supplement);
+      String title(AppData d, Slot slot) => planAlarms(d, now).firstWhere((a) => a.slot == slot).title;
+      final d = AppData(meds: [extra, pill]);
+      expect(title(d, Slot.morning), '아침 약과 영양제 드실 시간이에요');
+      expect(title(d, Slot.lunch), '점심 영양제 드실 시간이에요');
+      expect(title(d, Slot.evening), '저녁 약 드실 시간이에요');
+      // 알림 글의 이름도 약 먼저.
+      expect(planAlarms(d, now).firstWhere((a) => a.slot == Slot.morning).body, '약1, 약2');
+      final hidden = AppData(meds: [extra, pill], hideNames: true);
+      for (final slot in Slot.timedSlots) {
+        expect(title(hidden, slot), '약 드실 시간이에요');
+      }
+      expect(planAlarms(hidden, now).every((a) => a.body == null), isTrue);
     });
 
     test('이름 숨기기와 알림 끄기', () {

@@ -501,7 +501,7 @@ void main() {
         await waitToast(tester);
 
         // 비상약만 있어도 빈 바구니나 온보딩이 아니라 오늘 화면.
-        expect(find.text('평소 먹는 약은 없어요'), findsOneWidget);
+        expect(find.text('평소 먹는 약과 영양제는 없어요'), findsOneWidget);
         expect(find.text('바구니가 비어 있어요'), findsNothing);
         expect(store.data.needsOnboarding, isFalse);
 
@@ -1500,7 +1500,7 @@ void main() {
     // 비상약만 있을 때: 비상약 버튼과, 평소 약을 넣는 곳 안내.
     await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
     await tester.pumpAndSettle();
-    expect(find.text('평소 먹는 약은 없어요'), findsOneWidget);
+    expect(find.text('평소 먹는 약과 영양제는 없어요'), findsOneWidget);
     expect(find.bySemanticsLabel('비상약 먹은 것 기록하기').hitTestable(), findsOneWidget);
     expect(find.textContaining('아래 "약통"에서'), findsOneWidget);
     // 평소 약이 있지만 오늘은 먹는 날이 아닐 때: 안내는 없고 탭과 비상약 버튼이 그대로 있다.
@@ -2106,6 +2106,159 @@ void main() {
       }
     } finally {
       debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  group('영양제', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    String hint(WidgetTester tester) => tester.widget<TextField>(find.byType(TextField).first).decoration!.hintText!;
+
+    for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+      testWidgets('약 추가: 세 종류를 어떤 순서로 오가도 적은 내용이 그대로다 (크게 보기 $big, 폭 $width)', (tester) async {
+        final store = await start(tester, names: [], big: big, width: width);
+        await tap(tester, find.text('+ 첫 약 담기'));
+        // 세 종류가 모두 보이고 글자가 잘리지 않는다.
+        for (final kind in ['평소 먹는 약', '영양제', '비상약']) {
+          final p = tester.renderObject<RenderParagraph>(
+            find.descendant(of: find.text(kind), matching: find.byType(RichText)),
+          );
+          expect((p.didExceedMaxLines, p.maxLines), (false, null), reason: kind);
+        }
+        expect(hint(tester), '예: 혈압약');
+
+        // 평소 먹는 약으로 적는다.
+        await tester.enterText(find.byType(TextField).first, '오메가3');
+        await tap(tester, find.bySemanticsLabel('늘리기'));
+        await tap(tester, find.text('아침'));
+        await tap(tester, find.text('저녁'));
+        await typeStock(tester, '60');
+        await unfold(tester);
+        await tap(tester, find.text('식전'));
+        await tap(tester, find.bySemanticsLabel('일요일'));
+        const summary = '월·화·수·목·금·토 · 오늘부터 · 식전';
+        expect(find.text(summary), findsOneWidget);
+
+        void kept() {
+          expect(find.text('오메가3'), findsOneWidget);
+          expect(find.text('한 번에 1알 반'), findsOneWidget);
+          expect(
+            tester
+                .widget<TextField>(
+                  find.descendant(of: find.byKey(const Key('stock')), matching: find.byType(TextField)),
+                )
+                .controller!
+                .text,
+            '60',
+          );
+        }
+
+        // 영양제: 예시만 바뀌고 모두 그대로.
+        await tap(tester, find.text('영양제'));
+        expect(hint(tester), '예: 비타민D');
+        kept();
+        expect(find.text(summary), findsOneWidget);
+        expect(find.text('하루 3정씩 ·'), findsOneWidget);
+        // 비상약: 먹는 때 대신 간격. 이름, 양, 남은 양은 그대로.
+        await tap(tester, find.text('비상약'));
+        expect(hint(tester), '예: 두통약');
+        kept();
+        expect(find.text(summary), findsNothing);
+        await tap(tester, find.text('4시간'));
+        // 평소 먹는 약으로 돌아오면 먹는 때, 요일, 식사가 그대로.
+        await tap(tester, find.text('평소 먹는 약'));
+        kept();
+        expect(find.text(summary), findsOneWidget);
+        expect(find.text('하루 3정씩 ·'), findsOneWidget);
+        // 비상약으로 다시 가면 간격도 그대로.
+        await tap(tester, find.text('비상약'));
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(RegExp('^4시간')).first).flagsCollection.isSelected.toBoolOrNull(),
+          isTrue,
+        );
+        await tap(tester, find.text('영양제'));
+        kept();
+        expect(find.text(summary), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 저장: 지금 고른 종류(영양제)에 해당하는 값만 저장한다.
+        await tester.tap(find.text('저장하기'));
+        await tester.pumpAndSettle();
+        await done(tester);
+        final m = store.data.meds.single;
+        expect((m.kind, m.name, m.dose, m.stock, m.meal, m.gap), (MedKind.supplement, '오메가3', 15, 600, '식전', 0));
+        expect(m.slots, [Slot.morning, Slot.evening]);
+        expect(m.days.length, 6);
+      });
+
+      testWidgets('약통은 세 묶음, 오늘은 같은 때에 약 먼저. 영양제는 글자로도 구분한다 (크게 보기 $big, 폭 $width)', (tester) async {
+        final store = await start(tester, names: [], big: big, width: width);
+        Future<void> add(MedKind kind, String name) => store.saveMed(
+          null,
+          kind: kind,
+          name: name,
+          dose: 10,
+          unit: '정',
+          meal: '식후',
+          stock: 300,
+          slots: [Slot.morning],
+        );
+        await add(MedKind.supplement, '비타민D');
+        await add(MedKind.daily, '혈압약');
+        await tester.pumpAndSettle();
+
+        // 오늘: 아침 한 묶음 안에 약이 위, 영양제가 아래. 영양제 줄에는 "영양제" 글자.
+        expect(find.text('오늘 0 / 2번 먹었어요'), findsOneWidget);
+        expect(tester.getTopLeft(find.text('혈압약')).dy, lessThan(tester.getTopLeft(find.text('비타민D')).dy));
+        expect(find.text('영양제 · 하루 1번 · 1정 · 식후'), findsOneWidget);
+        expect(find.text('하루 1번 · 1정 · 식후'), findsOneWidget);
+        await tap(tester, find.bySemanticsLabel('비타민D 복용'));
+        expect(find.textContaining(RegExp(r'^영양제 · \d\d:\d\d 복용 · 1정$')), findsOneWidget);
+        expect(find.text('오늘 1 / 2번 먹었어요'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+        // 앞날과 기록에도 같은 표시.
+        await tap(tester, find.text('26'));
+        expect(find.text('영양제 · 하루 1번 · 1정 · 식후'), findsOneWidget);
+        await tap(tester, find.text('기록'));
+        expect(find.textContaining(RegExp(r'^영양제 · 아침 · \d\d:\d\d 복용')), findsOneWidget);
+
+        // 약통: 평소 먹는 약, 영양제, 비상약 순서.
+        await tap(tester, find.text('약통'));
+        final tops = [
+          for (final t in ['평소 먹는 약', '혈압약', '+ 평소 먹는 약 추가', '영양제', '비타민D', '+ 영양제 추가', '+ 비상약 추가'])
+            tester.getTopLeft(find.text(t, findRichText: true)).dy,
+        ];
+        expect(tops, [...tops]..sort());
+        expect(tester.takeException(), isNull);
+
+        // "+ 영양제 추가"는 영양제가 골라진 화면을 연다.
+        await tap(tester, find.text('+ 영양제 추가'));
+        expect(hint(tester), '예: 비타민D');
+        await tester.enterText(find.byType(TextField).first, '유산균');
+        await tap(tester, find.text('편할 때'));
+        await typeStock(tester);
+        await tester.tap(find.text('저장하기'));
+        await tester.pumpAndSettle();
+        await done(tester);
+        expect(store.data.supplements.map((m) => m.name), ['비타민D', '유산균']);
+
+        // 약 수정: 평소 먹는 약과 영양제는 서로 바꿀 수 있다. 비상약으로는 못 바꾼다.
+        await tap(tester, find.text('혈압약'));
+        expect(find.text('약 수정'), findsOneWidget);
+        expect((find.text('평소 먹는 약').evaluate().length, find.text('비상약').evaluate().length), (1, 0));
+        await tap(tester, find.text('영양제'));
+        expect(find.text('영양제 수정'), findsOneWidget);
+        await tester.tap(find.text('저장하기'));
+        await tester.pumpAndSettle();
+        expect(store.data.supplements.map((m) => m.name), ['비타민D', '혈압약', '유산균']);
+        expect(store.data.dailyMeds, isEmpty);
+      });
     }
   });
 

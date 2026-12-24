@@ -86,7 +86,9 @@ class _MedFormState extends State<MedForm> {
   late String _meal = widget.med?.meal ?? '식후';
 
   /// 비상약인지. 저장한 뒤에는 바꿀 수 없다.
-  late bool _rescue = widget.med?.rescue ?? widget.kind == MedKind.asNeeded;
+  /// 종류를 바꿔도 적은 것은 모두 그대로 둔다. 저장할 때 지금 고른 종류에 해당하는 값만 쓴다.
+  late MedKind _kind = widget.med?.kind ?? widget.kind;
+  bool get _rescue => _kind == MedKind.asNeeded;
   late int _gap = widget.med?.gap ?? 0;
   late Set<Slot> _slots = {...?widget.med?.slots};
   late Set<int> _days = {...widget.med?.days ?? everyDay};
@@ -104,18 +106,8 @@ class _MedFormState extends State<MedForm> {
   final _nameKey = GlobalKey(), _doseKey = GlobalKey(), _slotsKey = GlobalKey();
   final _stockKey = GlobalKey(), _daysKey = GlobalKey();
 
-  String _snapshot() => [
-    _rescue,
-    _name.text.trim(),
-    _dose,
-    _unit,
-    _stock.text.trim(),
-    _slotList,
-    _dayList,
-    _start,
-    _meal,
-    _gap,
-  ].join('|');
+  String _snapshot() =>
+      [_kind, _name.text.trim(), _dose, _unit, _stock.text.trim(), _slotList, _dayList, _start, _meal, _gap].join('|');
 
   bool get _dirty => _snapshot() != _initial;
 
@@ -364,6 +356,7 @@ class _MedFormState extends State<MedForm> {
     } else {
       undoFill = await store.saveMed(
         med,
+        kind: _kind,
         name: name,
         dose: _dose,
         unit: _unit,
@@ -485,9 +478,11 @@ class _MedFormState extends State<MedForm> {
                       child: Text(
                         widget.med == null
                             ? '약 추가'
-                            : _rescue
-                            ? '비상약 수정'
-                            : '약 수정',
+                            : switch (_kind) {
+                                MedKind.asNeeded => '비상약 수정',
+                                MedKind.supplement => '영양제 수정',
+                                MedKind.daily => '약 수정',
+                              },
                         textAlign: TextAlign.center,
                         style: ts(s.big ? 20 : 17, weight: bold),
                       ),
@@ -503,10 +498,15 @@ class _MedFormState extends State<MedForm> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (widget.med == null)
+                        // 새 약은 세 종류 가운데 고른다. 고칠 때는 평소 먹는 약과 영양제만 서로 바꿀 수 있다.
+                        if (widget.med == null || !_rescue)
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
-                            child: _KindToggle(rescue: _rescue, onChanged: (v) => setState(() => _rescue = v)),
+                            child: _KindToggle(
+                              kind: _kind,
+                              kinds: [MedKind.daily, MedKind.supplement, if (widget.med == null) MedKind.asNeeded],
+                              onChanged: (v) => setState(() => _kind = v),
+                            ),
                           ),
                         Padding(
                           padding: const EdgeInsets.only(top: 10),
@@ -531,7 +531,11 @@ class _MedFormState extends State<MedForm> {
                         _Field(
                           controller: _name,
                           label: '약 이름',
-                          hint: _rescue ? '예: 두통약' : '예: 혈압약',
+                          hint: switch (_kind) {
+                            MedKind.asNeeded => '예: 두통약',
+                            MedKind.supplement => '예: 비타민D',
+                            MedKind.daily => '예: 혈압약',
+                          },
                           formatters: [LengthLimitingTextInputFormatter(40)],
                           onChanged: (_) => setState(() {}),
                         ),
@@ -1182,49 +1186,54 @@ class _DayButton extends StatelessWidget {
 
 /// 약 추가 맨 위의 "평소 먹는 약 | 비상약" 전환. 적던 이름과 양은 그대로 둔다.
 class _KindToggle extends StatelessWidget {
-  const _KindToggle({required this.rescue, required this.onChanged});
-  final bool rescue;
-  final ValueChanged<bool> onChanged;
+  const _KindToggle({required this.kind, required this.kinds, required this.onChanged});
+  final MedKind kind;
+  final List<MedKind> kinds;
+  final ValueChanged<MedKind> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final s = Sz.of(context);
-    Widget side(String text, bool value) => Expanded(
-      child: Tap(
-        min: 0,
-        selected: rescue == value,
-        onTap: () => onChanged(value),
-        child: Container(
-          width: double.infinity,
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-          decoration: BoxDecoration(
-            color: rescue == value ? Colors.white : null,
-            borderRadius: BorderRadius.circular(9),
-            boxShadow: rescue == value
-                ? const [BoxShadow(color: Color(0x14000000), blurRadius: 3, offset: Offset(0, 1))]
-                : null,
-          ),
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+    Widget side(MedKind value) {
+      final on = kind == value;
+      final (text, color) = switch (value) {
+        MedKind.daily => ('평소 먹는 약', C.text),
+        MedKind.supplement => ('영양제', C.olive),
+        MedKind.asNeeded => ('비상약', C.violet),
+      };
+      return Expanded(
+        child: Tap(
+          min: 0,
+          selected: on,
+          onTap: () => onChanged(value),
+          child: Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            decoration: BoxDecoration(
+              color: on ? Colors.white : null,
+              borderRadius: BorderRadius.circular(9),
+              boxShadow: on ? const [BoxShadow(color: Color(0x14000000), blurRadius: 3, offset: Offset(0, 1))] : null,
+            ),
+            // 글씨가 크거나 화면이 좁으면 줄이지 않고 두 줄로 적는다.
+            child: Center(
               child: Text(
                 text,
-                style: ts(
-                  s.big ? 18 : 14,
-                  color: rescue == value ? (value ? C.violet : C.text) : C.sub,
-                  weight: rescue == value ? bold : FontWeight.w400,
-                ),
+                textAlign: TextAlign.center,
+                style: ts(s.big ? 18 : 14, color: on ? color : C.sub, weight: on ? bold : FontWeight.w400),
               ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(color: const Color(0xFFF1E3CC), borderRadius: BorderRadius.circular(12)),
-      child: Row(children: [side('평소 먹는 약', false), side('비상약', true)]),
+      child: IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final k in kinds) side(k)]),
+      ),
     );
   }
 }

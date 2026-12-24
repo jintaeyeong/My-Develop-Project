@@ -75,9 +75,10 @@ class DoseRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context), s = Sz.of(context);
     final m = dose.med, log = dose.log;
-    final lead = showSlot ? dose.slot.label : m.perDayText;
+    // 영양제는 색만으로 구분하지 않게 글자도 붙인다.
+    final lead = '${m.supplement ? '영양제 · ' : ''}${showSlot ? dose.slot.label : m.perDayText}';
     final desc = dose.taken
-        ? '${showSlot ? '$lead · ' : ''}${log!.time} 복용 · ${doseLabel(log.dose, log.unit)}'
+        ? '${showSlot ? '$lead · ' : (m.supplement ? '영양제 · ' : '')}${log!.time} 복용 · ${doseLabel(log.dose, log.unit)}'
         : '$lead · ${m.doseText} · ${m.meal}${log == null ? '' : ' · 건너뜀'}';
 
     // 버튼이 둘인 줄(복용 전, 복용함)은 글씨가 크거나 화면이 좁으면 버튼을 아랫줄로 내린다.
@@ -138,7 +139,7 @@ class DoseRow extends StatelessWidget {
                   children: [
                     Opacity(
                       opacity: log != null && !log.taken ? .55 : 1,
-                      child: PillBadge(done: dose.taken),
+                      child: PillBadge(done: dose.taken, supplement: m.supplement),
                     ),
                     const SizedBox(width: 12),
                     Expanded(child: info),
@@ -198,7 +199,7 @@ class PlannedRow extends StatelessWidget {
             constraints: BoxConstraints(minHeight: s.rowHeight - 10),
             child: Row(
               children: [
-                const PillBadge(),
+                PillBadge(supplement: dose.med.supplement),
                 const SizedBox(width: 12),
                 Expanded(
                   child: TakenInfo(name: dose.med.name, desc: desc),

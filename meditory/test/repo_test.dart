@@ -305,6 +305,55 @@ void main() {
     expect(s.data.meds.single.stockText, '3정');
   });
 
+  test('영양제: 평소 먹는 약처럼 담고 먹는다. 약과 서로 바꿔도 기록과 남은 양은 그대로', () async {
+    final repo = await memoryRepo();
+    final s = await Store.open(repo, FakeAlarms(), clock: () => at(today, '09:12'));
+    await s.saveMed(
+      null,
+      kind: MedKind.supplement,
+      name: '비타민D',
+      dose: 10,
+      unit: '정',
+      meal: '식후',
+      stock: 300,
+      slots: [Slot.morning],
+    );
+    Med m() => s.data.meds.single;
+    expect(
+      (m().kind, m().supplement, s.data.supplements.length, s.data.dailyMeds.length),
+      (MedKind.supplement, true, 1, 0),
+    );
+    await s.take(today, s.data.doses(today).single);
+    expect((m().stock, s.data.allTaken(today)), (290, true));
+    await s.refill(m(), 100);
+
+    // 약으로 바꾼다(이미 비타민을 약으로 담아 둔 사람의 반대 경우도 같다).
+    await s.saveMed(
+      m(),
+      kind: MedKind.daily,
+      name: m().name,
+      dose: 10,
+      unit: '정',
+      meal: '식후',
+      stock: m().stock,
+      slots: m().slots,
+    );
+    expect((m().kind, m().stock, m().startDay, s.data.doses(today).single.taken), (MedKind.daily, 390, today, true));
+    await s.saveMed(
+      m(),
+      kind: MedKind.supplement,
+      name: m().name,
+      dose: 10,
+      unit: '정',
+      meal: '식후',
+      stock: m().stock,
+      slots: m().slots,
+    );
+    final again = await Store.open(repo, FakeAlarms(), clock: () => at(today, '09:12'));
+    final kept = again.data.meds.single;
+    expect((kept.kind, kept.stock, again.data.doses(today).single.log!.time), (MedKind.supplement, 390, '09:12'));
+  });
+
   group('약 채우기', () {
     test('0개에서 채우면 같은 약을 그대로 이어서 쓴다. 지난 기록과 먹는 때는 그대로', () async {
       var now = at(today, '09:12');
@@ -467,6 +516,9 @@ void main() {
         final s = await open(repo);
         expect(s.data.meds.map((m) => '${m.name} ${m.doseText} ${m.stockText}'), meds);
         expect(s.data.meds.every((m) => !m.rescue && m.gap == 0), isTrue);
+        // 영양제 종류가 생기기 전의 약은 모두 평소 먹는 약 그대로다.
+        expect(s.data.meds.every((m) => m.kind == MedKind.daily), isTrue);
+        expect((s.data.dailyMeds.length, s.data.supplements.length), (meds.length, 0));
         expect(s.data.doses(today).where((d) => d.taken), isNotEmpty);
         expect(s.data.rescues, isEmpty);
         expect(s.data.rescueMeds, isEmpty);

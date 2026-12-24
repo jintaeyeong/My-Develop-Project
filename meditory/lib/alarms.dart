@@ -82,10 +82,13 @@ List<PlannedAlarm> planAlarms(AppData data, DateTime now) {
   PlannedAlarm? make(String day, Slot slot, DateTime at, {bool snoozed = false, bool weekly = false}) {
     final pending = data.pendingDoses(day, slot);
     if (pending.isEmpty || !at.isAfter(now)) return null;
+    // 약 이름을 숨기면 무엇을 먹는지도 드러내지 않는다.
+    final pills = pending.any((d) => !d.med.supplement), extras = pending.any((d) => d.med.supplement);
+    final what = pills && extras ? '약과 영양제' : (extras ? '영양제' : '약');
     return PlannedAlarm(
       id: weekly ? 1000 + dayDate(day).weekday * 10 + slot.index : _alarmId(day, slot, snoozed: snoozed),
       at: at,
-      title: data.hideNames ? '약 드실 시간이에요' : '${slot.label} 약 드실 시간이에요',
+      title: data.hideNames ? '약 드실 시간이에요' : '${slot.label} $what 드실 시간이에요',
       body: data.hideNames ? null : pending.map((d) => d.med.name).join(', '),
       day: day,
       slot: slot,

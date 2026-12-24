@@ -157,6 +157,7 @@ class Store extends ChangeNotifier {
   /// [fillPast]면 새로 생긴 지난 날을 먹은 걸로 채우고, 채운 것만 지우는 되돌리기를 돌려준다.
   Future<Undo?> saveMed(
     Med? old, {
+    MedKind kind = MedKind.daily,
     required String name,
     required int dose,
     required String unit,
@@ -170,6 +171,7 @@ class Store extends ChangeNotifier {
     final schedules = plannedSchedules(old, slots, days, start);
     final (id, filled) = await _repo.saveDailyMed(
       id: old?.id,
+      kind: kind,
       name: name,
       dose: dose,
       unit: unit,

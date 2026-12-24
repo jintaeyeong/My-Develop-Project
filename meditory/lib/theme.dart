@@ -21,6 +21,8 @@ abstract final class C {
   static const faint = Color(0xFFC9B59C);
   static const violet = Color(0xFF7A5FB8); // 비상약
   static const violetSoft = Color(0xFFEFE8FA);
+  static const olive = Color(0xFF6B7530); // 영양제
+  static const oliveSoft = Color(0xFFEEF0D9);
 }
 
 /// 크게 보기 크기 표. 화면은 하나이고 이 값만 바뀐다.

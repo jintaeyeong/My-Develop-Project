@@ -19,8 +19,10 @@ Med med(
   num stock = 30,
   num dose = 1,
   List<int> days = everyDay,
+  MedKind kind = MedKind.daily,
 }) => Med(
   id: id,
+  kind: kind,
   name: '약$id',
   dose: (dose * 10).round(),
   unit: '정',
