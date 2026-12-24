@@ -419,6 +419,8 @@ class CapPage extends StatelessWidget {
     this.controller,
   });
   final String title;
+
+  /// 제목 위의 작은 글과 아래의 설명.
   final String? above, below;
   final List<Widget> actions;
   final Widget? card;
@@ -430,25 +432,27 @@ class CapPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Sz.of(context);
     final top = MediaQuery.paddingOf(context).top;
-    Widget patch(String text, TextStyle style) => Container(
-      color: C.chestnut,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Text(text, style: style),
-    );
     final header = Padding(
-      padding: EdgeInsets.fromLTRB(14, top + 14, 20, card == null ? 34 : 14),
+      padding: EdgeInsets.fromLTRB(20, top + 14, 20, card == null ? 34 : 14),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (above != null) patch(above!, ts(s.big ? 16 : 13, color: C.kernel)),
+                if (above != null)
+                  Text(
+                    above!,
+                    style: ts(s.big ? 18 : 15, color: C.kernel, weight: FontWeight.w600),
+                  ),
                 Semantics(
                   header: true,
-                  child: patch(title, ts(s.title, color: Colors.white, weight: bold, height: 1.35)),
+                  child: Text(
+                    title,
+                    style: ts(s.title, color: Colors.white, weight: FontWeight.w800, height: 1.35),
+                  ),
                 ),
-                if (below != null) patch(below!, ts(s.big ? 16 : 13, color: C.kernel)),
+                if (below != null) Text(below!, style: ts(s.big ? 16 : 13, color: C.kernel)),
               ],
             ),
           ),
@@ -500,10 +504,14 @@ class _CapPainter extends CustomPainter {
     final r = Radius.elliptical(size.width / 2, 26);
     canvas.clipRRect(RRect.fromRectAndCorners(Offset.zero & size, bottomLeft: r, bottomRight: r));
     canvas.drawRect(Offset.zero & size, Paint()..color = C.chestnut);
+    // 격자무늬는 글자가 놓이는 왼쪽에서는 안 보이고 오른쪽으로 갈수록 옅게 나타난다.
     final p = Paint()
-      ..color = C.lattice
-      ..strokeWidth = 2;
-    for (var x = -size.height; x < size.width + size.height; x += 14 * math.sqrt2) {
+      ..strokeWidth = 2
+      ..shader = const LinearGradient(
+        colors: [Color(0x00FFFFFF), Color(0x1FFFFFFF)],
+        stops: [.45, .85],
+      ).createShader(Offset.zero & size);
+    for (var x = -size.height; x < size.width + size.height; x += 22 * math.sqrt2) {
       canvas.drawLine(Offset(x, 0), Offset(x + size.height, size.height), p);
       canvas.drawLine(Offset(x, 0), Offset(x - size.height, size.height), p);
     }

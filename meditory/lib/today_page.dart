@@ -43,8 +43,8 @@ class TodayPage extends StatelessWidget {
     final next = isToday && sorted.isNotEmpty && pending(sorted.first) ? sorted.first.slot : null;
 
     return CapPage(
-      above: date,
-      title: isToday ? '오늘의 약' : '그날의 약',
+      above: isToday ? '오늘의 약' : '그날의 약',
+      title: date,
       actions: [
         Tap(
           label: '약 추가',
@@ -228,8 +228,8 @@ class _Empty extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Sz.of(context);
     return CapPage(
-      above: date,
-      title: '오늘의 약',
+      above: '오늘의 약',
+      title: date,
       children: [
         const SizedBox(height: 26),
         const Center(child: Squirrel('basket', size: 210, label: '빈 바구니를 든 다람쥐')),

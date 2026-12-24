@@ -36,16 +36,14 @@ class _HistoryPageState extends State<HistoryPage> {
       onTap: () => go(n),
       child: CircleAvatar(
         radius: 17,
-        backgroundColor: C.lattice,
-        child: Icon(icon, color: Colors.white),
+        backgroundColor: C.kernel,
+        child: Icon(icon, color: C.chestnut),
       ),
     );
     final picked = _picked;
 
     return CapPage(
-      above: '${month.year}년 ${month.month}월',
       title: '복용 기록',
-      actions: [arrow(Icons.chevron_left, '지난달', -1), arrow(Icons.chevron_right, '다음 달', 1)],
       card: SoftCard(
         radius: 22,
         padding: const EdgeInsets.all(10),
@@ -97,6 +95,23 @@ class _HistoryPageState extends State<HistoryPage> {
           padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
           child: Column(
             children: [
+              Row(
+                children: [
+                  arrow(Icons.chevron_left, '지난달', -1),
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        '${month.year}년 ${month.month}월',
+                        textAlign: TextAlign.center,
+                        style: ts(s.big ? 22 : 18, weight: bold),
+                      ),
+                    ),
+                  ),
+                  arrow(Icons.chevron_right, '다음 달', 1),
+                ],
+              ),
+              const SizedBox(height: 4),
               _calendar(context, store, month, today),
               const SizedBox(height: 8),
               Wrap(
@@ -199,11 +214,12 @@ class _HistoryPageState extends State<HistoryPage> {
     return [
       Padding(
         padding: const EdgeInsets.only(top: 18, bottom: 8),
-        child: Row(
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
           children: [
-            Expanded(
-              child: Text('${shortDate(day)} (${weekdayOf(day)})', style: ts(s.section, weight: bold)),
-            ),
+            Text('${dayDate(day).year}년 ${shortDate(day)} ${weekdayOf(day)}요일', style: ts(s.section, weight: bold)),
             if (doses.isNotEmpty)
               Text(
                 '${doses.where((d) => d.taken).length} / ${doses.length} 복용',

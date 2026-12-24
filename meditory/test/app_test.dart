@@ -22,9 +22,10 @@ void main() {
     List<String> names = const [longName],
     bool asked = true,
     bool exact = true,
+    double width = 360,
   }) async {
     tester.view
-      ..physicalSize = const Size(360 * 3, 760 * 3)
+      ..physicalSize = Size(width * 3, 760 * 3)
       ..devicePixelRatio = 3;
     tester.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(tester.view.reset);
@@ -142,6 +143,36 @@ void main() {
     expect(find.text('켜짐'), findsOneWidget);
     expect(find.text('약 시간에 맞춰 울려요'), findsOneWidget);
   });
+
+  for (final (big, scale) in [(false, 1.0), (true, 1.0), (true, 1.6)]) {
+    testWidgets('좁은 화면(폭 320)에서도 날짜가 안 잘린다: 크게 보기 $big, 폰 글씨 $scale배', (tester) async {
+      await start(tester, big: big, scale: scale, width: 320, names: ['비타민D']);
+      void whole(String text) {
+        final p = tester.renderObject<RenderParagraph>(
+          find.descendant(of: find.text(text), matching: find.byType(RichText)),
+        );
+        expect((p.didExceedMaxLines, p.maxLines), (false, null));
+      }
+
+      expect(find.text('오늘의 약'), findsOneWidget);
+      whole('12월 22일 화요일');
+      await tester.tap(find.text('기록'));
+      await tester.pumpAndSettle();
+      whole('복용 기록');
+      whole('2026년 12월');
+      await tester.tap(find.bySemanticsLabel('지난달'));
+      await tester.pumpAndSettle();
+      whole('2026년 11월');
+      await tester.tap(find.bySemanticsLabel('다음 달'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.bySemanticsLabel('다음 달')), const Size(48, 48));
+      await tester.ensureVisible(find.text('22'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('22'));
+      await tester.pumpAndSettle();
+      whole('2026년 12월 22일 화요일');
+    });
+  }
 
   // 넘치면 Flutter가 오류를 내므로, 모든 탭을 열어 보는 것만으로 잘림을 잡는다.
   for (final (big, scale) in [(false, 1.0), (true, 1.0), (false, 1.6), (true, 1.6), (true, 2.0)]) {
