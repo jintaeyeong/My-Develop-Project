@@ -2,6 +2,9 @@
     <!-- 폰을 껐다 켜도 알림을 다시 잡는다 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 약 시간에 맞춰 울리게 한다. 사용자가 폰 설정의 "알람 및 리마인더"에서 켠다.
+         자동으로 주어지는 USE_EXACT_ALARM은 알람·캘린더 앱 전용(구글 플레이 정책)이라 쓰지 않는다. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:label="메디토리"

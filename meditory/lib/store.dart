@@ -21,6 +21,9 @@ class Store extends ChangeNotifier {
   AppData data;
   bool notificationsAllowed = true;
 
+  /// 제시간에 울릴 수 있는지. 꺼져 있어도 알림은 오지만 폰이 늦출 수 있다.
+  bool exactAllowed = true;
+
   String get today => dayKey(now());
 
   Future<void> refresh() async {
@@ -32,14 +35,18 @@ class Store extends ChangeNotifier {
   Future<void> _syncAlarms() async {
     try {
       await alarms.sync(data);
-      final ok = await alarms.allowed();
-      if (ok != notificationsAllowed) {
-        notificationsAllowed = ok;
-        notifyListeners();
-      }
+      await _checkPermissions();
     } catch (e) {
       debugPrint('알림 맞추기 실패: $e');
     }
+  }
+
+  Future<void> _checkPermissions() async {
+    final ok = await alarms.allowed(), exact = await alarms.exactAllowed();
+    if (ok == notificationsAllowed && exact == exactAllowed) return;
+    notificationsAllowed = ok;
+    exactAllowed = exact;
+    notifyListeners();
   }
 
   Future<Undo> _log(String day, Dose d, DoseLog? next) async {
@@ -137,9 +144,23 @@ class Store extends ChangeNotifier {
     if (on) await askNotifications();
   }
 
-  Future<void> askNotifications() async {
+  Future<void> askNotifications() => _askPhone(alarms.requestPermission);
+
+  /// 첫 약을 담은 뒤 딱 한 번 "제시간에 알림"을 권한다. 거절하면 설정 화면에만 남는다.
+  bool get shouldOfferExact => data.alarm && notificationsAllowed && !exactAllowed && !data.askedExact;
+
+  Future<void> answerExactOffer({required bool accept}) async {
+    await _repo.setFlag('askedExact', true);
+    accept ? await openExactSettings() : await refresh();
+  }
+
+  Future<void> openExactSettings() => _askPhone(alarms.requestExact);
+
+  /// 폰에 권한을 묻고, 답을 확인한 뒤 알림을 다시 맞춘다.
+  Future<void> _askPhone(Future<void> Function() ask) async {
     try {
-      await alarms.requestPermission();
+      await ask();
+      await _checkPermissions();
     } catch (e) {
       debugPrint('알림 권한 요청 실패: $e');
     }

@@ -149,6 +149,7 @@ class AppData {
     this.times = defaultTimes,
     this.big = false,
     this.askedBig = false,
+    this.askedExact = false,
     this.alarm = true,
     this.hideNames = false,
   });
@@ -158,7 +159,7 @@ class AppData {
   final Map<String, Map<(int, Slot), DoseLog>> logs;
   final Map<(String, Slot), Snooze> snoozes;
   final Map<Slot, TimeRange> times;
-  final bool big, askedBig, alarm, hideNames;
+  final bool big, askedBig, askedExact, alarm, hideNames;
 
   List<Med> get activeMeds => [
     for (final m in meds)

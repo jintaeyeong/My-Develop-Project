@@ -40,7 +40,8 @@ AppData sevenADay(Map<String, int> takenByDay, {int skipped = 0}) => AppData(
 class FakeAlarms implements Alarms {
   final synced = <AppData>[];
   int asked = 0;
-  bool ok = true;
+  bool ok = true, exact = true;
+  int exactAsked = 0;
 
   @override
   Future<bool> allowed() async => ok;
@@ -50,6 +51,17 @@ class FakeAlarms implements Alarms {
   Future<bool> requestPermission() async {
     asked++;
     return ok = true;
+  }
+
+  @override
+  Future<bool> exactAllowed() async => exact;
+  void Function()? onRequestExact;
+
+  @override
+  @override
+  Future<void> requestExact() async {
+    exactAsked++;
+    onRequestExact?.call();
   }
 
   @override

@@ -126,4 +126,27 @@ void main() {
     expect(s.data.logs, isEmpty);
     expect((s.data.big, s.data.askedBig, s.data.hideNames), (true, true, false));
   });
+
+  test('제시간에 알림은 한 번만 권하고, 권한이 바뀌면 알림을 다시 맞춘다', () async {
+    final s = await storeWith(await memoryRepo());
+    final alarms = s.alarms as FakeAlarms..exact = false;
+    await s.refresh();
+    await pumpEventQueue();
+    expect((s.exactAllowed, s.shouldOfferExact), (false, true));
+
+    await s.answerExactOffer(accept: false);
+    await pumpEventQueue();
+    expect((s.shouldOfferExact, alarms.exactAsked), (false, 0));
+
+    // 설정 화면에서 켜고 돌아왔다.
+    final before = alarms.synced.length;
+    alarms.onRequestExact = () => alarms.exact = true;
+    await s.openExactSettings();
+    await pumpEventQueue();
+    expect((alarms.exactAsked, s.exactAllowed), (1, true));
+    expect(alarms.synced.length, greaterThan(before));
+
+    await s.reset();
+    expect(s.data.askedExact, isTrue);
+  });
 }

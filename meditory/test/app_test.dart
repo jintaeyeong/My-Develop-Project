@@ -21,6 +21,7 @@ void main() {
     double scale = 1,
     List<String> names = const [longName],
     bool asked = true,
+    bool exact = true,
   }) async {
     tester.view
       ..physicalSize = const Size(360 * 3, 760 * 3)
@@ -28,7 +29,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearAllTestValues);
-    final store = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => at(today, '09:12'));
+    final store = await Store.open(await memoryRepo(), FakeAlarms()..exact = exact, clock: () => at(today, '09:12'));
     if (asked) await store.answerBig(big);
     for (final n in names) {
       await store.saveMed(null, name: n, dose: 1, unit: '정', meal: '식후', stock: 30, slots: [Slot.morning]);
@@ -104,10 +105,48 @@ void main() {
     expect((store.alarms as FakeAlarms).asked, 1);
   });
 
+  testWidgets('첫 약을 담으면 제시간에 알림을 한 번 권하고, 거절하면 설정에만 남는다', (tester) async {
+    final store = await start(tester, names: [], exact: false);
+    final alarms = store.alarms as FakeAlarms;
+    Future<void> add(String name) async {
+      final first = find.text('+ 첫 약 담기');
+      await tester.tap(first.evaluate().isNotEmpty ? first : find.byIcon(Icons.add));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, name);
+      await tester.tap(find.text('아침'));
+      await tester.pump();
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+    }
+
+    await add('비타민D');
+    expect(find.text('약 시간에 딱 맞춰\n알려 드릴까요?'), findsOneWidget);
+    await tester.tap(find.text('나중에 할게요'));
+    await tester.pumpAndSettle();
+    expect((store.data.askedExact, alarms.exactAsked), (true, 0));
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await add('마그네슘');
+    expect(find.text('나중에 할게요'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('설정'));
+    await tester.pumpAndSettle();
+    expect(find.text('지금은 한 시간까지 늦을 수 있어요'), findsOneWidget);
+    alarms.onRequestExact = () => alarms.exact = true;
+    await tester.tap(find.text('켜기'));
+    await tester.pumpAndSettle();
+    expect(alarms.exactAsked, 1);
+    expect(find.text('켜짐'), findsOneWidget);
+    expect(find.text('약 시간에 맞춰 울려요'), findsOneWidget);
+  });
+
   // 넘치면 Flutter가 오류를 내므로, 모든 탭을 열어 보는 것만으로 잘림을 잡는다.
   for (final (big, scale) in [(false, 1.0), (true, 1.0), (false, 1.6), (true, 1.6), (true, 2.0)]) {
     testWidgets('긴 이름이 안 잘린다: 크게 보기 $big, 폰 글씨 $scale배', (tester) async {
-      final store = await start(tester, big: big, scale: scale, names: [longName, '비타민D']);
+      final store = await start(tester, big: big, scale: scale, names: [longName, '비타민D'], exact: false);
       void nameIsWhole() {
         final p = tester.renderObject<RenderParagraph>(
           find.descendant(of: find.text(longName).first, matching: find.byType(RichText)),
@@ -153,6 +192,7 @@ void main() {
         await tester.drag(find.byType(ListView), const Offset(0, -900));
         await tester.pumpAndSettle();
       }
+      expect(find.text('켜기'), findsOneWidget); // 설정의 제시간에 알림 줄
       expect(store.data.doses(today).where((d) => d.taken), hasLength(1));
     });
   }

@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -25,23 +25,41 @@ class PlannedAlarm {
     required this.day,
     required this.slot,
     required this.canSnooze,
+    this.weekly = false,
   });
   final int id;
+
+  /// 울릴 시각. [weekly]면 처음 울릴 시각이고 그 뒤로 7일마다 울린다.
   final DateTime at;
   final String title;
   final String? body;
   final String day;
   final Slot slot;
-  final bool canSnooze;
+  final bool canSnooze, weekly;
 
-  String get payload => '$day|${slot.name}|${at.millisecondsSinceEpoch}|${canSnooze ? 1 : 0}';
+  String get payload => '${weekly ? _weekly : day}|${slot.name}|${at.millisecondsSinceEpoch}|${canSnooze ? 1 : 0}';
 }
 
-AlarmTarget? parsePayload(String? s) {
+const _weekly = 'weekly';
+
+/// 알림이 어느 날 어느 시간대 것인지. 매주 울리는 알림은 [now]에서 가장 가까운 지난 차례로 본다.
+AlarmTarget? parsePayload(String? s, DateTime now) {
   final parts = s?.split('|') ?? const [];
-  if (parts.length < 2) return null;
+  if (parts.length < 3) return null;
   final slot = Slot.values.asNameMap()[parts[1]];
-  return slot == null ? null : (day: parts[0], slot: slot);
+  if (slot == null) return null;
+  if (parts[0] != _weekly) return (day: parts[0], slot: slot);
+  final first = DateTime.fromMillisecondsSinceEpoch(int.tryParse(parts[2]) ?? 0);
+  var day = dayKey(first);
+  DateTime nextTurn() {
+    final d = dayDate(addDays(day, 7));
+    return DateTime(d.year, d.month, d.day, first.hour, first.minute);
+  }
+
+  while (!nextTurn().isAfter(now)) {
+    day = addDays(day, 7);
+  }
+  return (day: day, slot: slot);
 }
 
 int _alarmId(String day, Slot slot, {bool snoozed = false}) {
@@ -50,32 +68,53 @@ int _alarmId(String day, Slot slot, {bool snoozed = false}) {
   return n * 10 + slot.index + (snoozed ? 5 : 0);
 }
 
-/// 앞으로 [days]일 동안 울릴 알림. 이미 챙긴 시간대는 빠진다.
+/// 미리 챙긴 시간대는 이만큼의 주 동안 한 번짜리 알림으로 잇는다.
+const _weeksAhead = 8;
+
+/// 잡아 둘 알림. 이미 챙긴 시간대는 빠진다.
 ///
-/// "매일 반복" 알림은 오늘 것만 건너뛸 수가 없어서 날마다 하나씩 잡아 둔다.
-List<PlannedAlarm> planAlarms(AppData data, DateTime now, {required int days}) {
+/// 요일과 시간대마다 "매주 반복" 알림을 하나씩 둔다. 폰이 알아서 이어 가므로 앱을 오래 안 열어도
+/// 끊기지 않는다. 반복 알림은 이번 차례만 건너뛸 수가 없어서, 오늘 미리 챙긴 시간대는 반복을 빼고
+/// 한 번짜리 알림으로 바꿔 둔다. 그 시간이 지나고 앱이나 알림 버튼을 쓰면 다시 반복으로 돌아온다.
+List<PlannedAlarm> planAlarms(AppData data, DateTime now) {
   if (!data.alarm) return const [];
-  PlannedAlarm? make(String day, Slot slot, DateTime at, {required bool snoozed}) {
+  PlannedAlarm? make(String day, Slot slot, DateTime at, {bool snoozed = false, bool weekly = false}) {
     final pending = data.pendingDoses(day, slot);
     if (pending.isEmpty || !at.isAfter(now)) return null;
     return PlannedAlarm(
-      id: _alarmId(day, slot, snoozed: snoozed),
+      id: weekly ? 1000 + dayDate(day).weekday * 10 + slot.index : _alarmId(day, slot, snoozed: snoozed),
       at: at,
       title: data.hideNames ? '약 드실 시간이에요' : '${slot.label} 약 드실 시간이에요',
       body: data.hideNames ? null : pending.map((d) => d.med.name).join(', '),
       day: day,
       slot: slot,
-      canSnooze: (data.snoozes[(day, slot)]?.count ?? 0) < Snooze.maxCount,
+      weekly: weekly,
+      canSnooze: weekly || (data.snoozes[(day, slot)]?.count ?? 0) < Snooze.maxCount,
     );
   }
 
   final today = dayKey(now);
-  return [
-    for (var i = 0; i < days; i++)
-      for (final slot in Slot.timedSlots)
-        ?make(addDays(today, i), slot, data.times[slot]!.startOn(addDays(today, i)), snoozed: false),
-    for (final e in data.snoozes.entries) ?make(e.key.$1, e.key.$2, e.value.until, snoozed: true),
-  ];
+  final plan = <PlannedAlarm?>[];
+  for (final slot in Slot.timedSlots) {
+    final range = data.times[slot]!;
+    for (var i = 0; i < 7; i++) {
+      var day = addDays(today, i);
+      if (!range.startOn(day).isAfter(now)) day = addDays(day, 7);
+      final touched = data.logs[day]?.keys.any((k) => k.$2 == slot) ?? false;
+      if (!touched) {
+        plan.add(make(day, slot, range.startOn(day), weekly: true));
+        continue;
+      }
+      for (var w = 0; w <= _weeksAhead; w++) {
+        final d = addDays(day, w * 7);
+        plan.add(make(d, slot, range.startOn(d)));
+      }
+    }
+  }
+  for (final e in data.snoozes.entries) {
+    plan.add(make(e.key.$1, e.key.$2, e.value.until, snoozed: true));
+  }
+  return plan.nonNulls.toList();
 }
 
 /// 화면이 쓰는 알림 기능. 테스트에서는 가짜로 바꾼다.
@@ -84,13 +123,16 @@ abstract class Alarms {
   Future<bool> requestPermission();
   Future<bool> allowed();
   Future<void> openSettings();
+
+  /// 제시간에 울릴 수 있는지(안드로이드 12부터 "알람 및 리마인더" 권한).
+  Future<bool> exactAllowed();
+
+  /// 그 권한을 켜는 폰 설정 화면을 연다. 돌아오면 끝난다.
+  Future<void> requestExact();
 }
 
 class LocalAlarms implements Alarms {
   final _plugin = FlutterLocalNotificationsPlugin();
-
-  /// iOS는 앱 하나가 알림을 64개까지만 잡아 둘 수 있다(하루 3개).
-  static int get _days => Platform.isIOS ? 20 : 30;
 
   static const _takeTitle = '모두 먹었어요', _snoozeTitle = '30분 뒤에';
 
@@ -118,7 +160,7 @@ class LocalAlarms implements Alarms {
       onDidReceiveNotificationResponse: onTap == null
           ? null
           : (r) {
-              final t = parsePayload(r.payload);
+              final t = parsePayload(r.payload, DateTime.now());
               if (t != null) onTap(t);
             },
       onDidReceiveBackgroundNotificationResponse: onTap == null ? null : onAlarmAction,
@@ -128,7 +170,7 @@ class LocalAlarms implements Alarms {
   /// 앱이 꺼져 있을 때 알림을 눌러서 켰다면 그 알림.
   Future<AlarmTarget?> launchTarget() async {
     final d = await _plugin.getNotificationAppLaunchDetails();
-    return d?.didNotificationLaunchApp ?? false ? parsePayload(d!.notificationResponse?.payload) : null;
+    return d?.didNotificationLaunchApp ?? false ? parsePayload(d!.notificationResponse?.payload, DateTime.now()) : null;
   }
 
   AndroidFlutterLocalNotificationsPlugin? get _android => _plugin.resolvePlatformSpecificImplementation();
@@ -146,6 +188,12 @@ class LocalAlarms implements Alarms {
 
   @override
   Future<void> openSettings() => _plugin.openAppNotificationSettings();
+
+  @override
+  Future<bool> exactAllowed() async => await _android?.canScheduleExactNotifications() ?? true;
+
+  @override
+  Future<void> requestExact() async => await _android?.requestExactAlarmsPermission();
 
   /// 앱을 켜고 처음 맞출 때는 모두 다시 잡는다. 앱을 강제 종료하면 안드로이드가 알람을 지우는데
   /// 플러그인의 예약 목록에는 그대로 남아 있어서, 목록만 믿으면 알림이 영영 안 온다.
@@ -172,33 +220,46 @@ class LocalAlarms implements Alarms {
   }
 
   Future<void> _sync(AppData data) async {
-    final plan = {for (final a in planAlarms(data, DateTime.now(), days: _days)) a.id: a};
+    final now = DateTime.now();
+    // 권한이 있으면 제시간에, 없으면 폰이 늦출 수 있는 방식으로 잡는다. 방식이 바뀌면 모두 다시 잡는다.
+    final exact = await exactAllowed();
+    String payload(PlannedAlarm a) => '${a.payload}|${exact ? 'exact' : 'late'}';
+    final plan = {for (final a in planAlarms(data, now)) a.id: a};
     final kept = <int>{};
     for (final p in await _plugin.pendingNotificationRequests()) {
       final a = plan[p.id];
       if (a == null) {
         await _plugin.cancel(id: p.id);
-      } else if (!_rescheduleAll && a.payload == p.payload && a.title == p.title && (a.body ?? '') == (p.body ?? '')) {
+      } else if (!_rescheduleAll && payload(a) == p.payload && a.title == p.title && (a.body ?? '') == (p.body ?? '')) {
         kept.add(p.id);
       }
     }
     // 이미 떠 있는 알림도 그 시간대를 다 챙겼으면 치운다.
     for (final n in await _plugin.getActiveNotifications()) {
-      final t = parsePayload(n.payload);
+      final t = parsePayload(n.payload, now);
       if (n.id != null && t != null && data.pendingDoses(t.day, t.slot).isEmpty) await _plugin.cancel(id: n.id!);
     }
     for (final a in plan.values) {
       if (kept.contains(a.id) || !a.at.isAfter(DateTime.now())) continue;
-      await _plugin.zonedSchedule(
+      Future<void> schedule(AndroidScheduleMode mode) => _plugin.zonedSchedule(
         id: a.id,
         title: a.title,
         body: a.body,
-        payload: a.payload,
+        payload: payload(a),
+        // 폰의 시간대 이름 없이 순간으로 넘긴다. 반복은 정확히 7일 간격이라, 서머타임이 있는 곳에서는
+        // 앱을 다시 열 때까지 한 시간 어긋날 수 있다(한국은 해당 없음).
         scheduledDate: tz.TZDateTime.fromMillisecondsSinceEpoch(tz.UTC, a.at.millisecondsSinceEpoch),
+        matchDateTimeComponents: a.weekly ? DateTimeComponents.dayOfWeekAndTime : null,
         notificationDetails: _details(a),
-        // 시간대가 몇 시간짜리라 정확한 알람 권한 없이 쓴다. 대신 안드로이드가 최대 1시간까지 늦출 수 있다.
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: mode,
       );
+      try {
+        await schedule(exact ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle);
+      } on PlatformException {
+        if (!exact) rethrow;
+        // 확인한 직후에 권한이 꺼졌다. 늦더라도 울리게 한다.
+        await schedule(AndroidScheduleMode.inexactAllowWhileIdle);
+      }
     }
     _rescheduleAll = false;
   }
@@ -248,7 +309,7 @@ String logTime(AppData data, String day, Slot slot, DateTime now) =>
 @pragma('vm:entry-point')
 Future<void> onAlarmAction(NotificationResponse r) async {
   DartPluginRegistrant.ensureInitialized();
-  final t = parsePayload(r.payload);
+  final t = parsePayload(r.payload, DateTime.now());
   if (t == null) return;
   final repo = await Repo.open(background: true);
   try {

@@ -92,6 +92,7 @@ CREATE TABLE snoozes(
       },
       big: s['big'] == '1',
       askedBig: s['askedBig'] == '1',
+      askedExact: s['askedExact'] == '1',
       alarm: s['alarm'] != '0',
       hideNames: s['hideNames'] == '1',
     );
@@ -226,11 +227,11 @@ CREATE TABLE snoozes(
     return true;
   });
 
-  /// 처음 상태로. 글씨 크기 선택만 남긴다.
+  /// 처음 상태로. 글씨 크기 선택과 이미 한 안내만 남긴다.
   Future<void> reset() => _db.transaction((t) async {
     for (final table in ['meds', 'schedules', 'dose_logs', 'snoozes']) {
       await t.delete(table);
     }
-    await t.delete('settings', where: "key NOT IN ('big', 'askedBig')");
+    await t.delete('settings', where: "key NOT IN ('big', 'askedBig', 'askedExact')");
   });
 }

@@ -88,7 +88,7 @@ void main() {
   });
 
   group('알림 계획', () {
-    final now = at(today, '10:00');
+    final now = at(today, '10:00'); // 화요일
     final base = AppData(
       meds: [
         med(1, [Slot.morning, Slot.evening]),
@@ -96,43 +96,82 @@ void main() {
         med(3, [Slot.anytime]),
       ],
     );
+    List<PlannedAlarm> of(List<PlannedAlarm> p, Slot slot) => [
+      for (final a in p)
+        if (a.slot == slot) a,
+    ];
 
-    test('같은 시간대는 하나로 묶고, 지난 시간과 편할 때는 울리지 않는다', () {
-      final p = planAlarms(base, now, days: 2);
-      expect(p.map((a) => (a.day, a.slot, a.body)), [
-        (today, Slot.evening, '약1, 약2'),
-        ('2026-12-23', Slot.morning, '약1'),
-        ('2026-12-23', Slot.evening, '약1, 약2'),
-      ]);
-      expect(p.first.at, at(today, '18:00'));
-      expect(p.first.title, '저녁 약 드실 시간이에요');
-      expect(p.map((a) => a.id).toSet().length, 3);
-      expect(parsePayload(p.first.payload), (day: today, slot: Slot.evening));
+    test('요일과 시간대마다 매주 반복 하나씩: 앱을 안 열어도 끊기지 않는다', () {
+      final p = planAlarms(base, now);
+      expect(p, hasLength(14)); // 아침 7 + 저녁 7. 점심과 편할 때는 없다
+      expect(p.every((a) => a.weekly), isTrue);
+      expect(p.map((a) => a.id).toSet(), hasLength(14));
+      final evening = of(p, Slot.evening), morning = of(p, Slot.morning);
+      expect(
+        (evening.first.at, evening.first.title, evening.first.body),
+        (at(today, '18:00'), '저녁 약 드실 시간이에요', '약1, 약2'),
+      );
+      expect(evening.map((a) => a.at.weekday).toSet(), hasLength(7));
+      // 오늘 아침은 이미 지났으니 다음 주 화요일부터.
+      expect((morning.first.at, morning.first.body), (at('2026-12-29', '09:00'), '약1'));
+      expect(morning.last.at, at('2026-12-28', '09:00'));
     });
 
-    test('미리 다 먹었으면 오늘 알림은 오지 않는다', () {
+    test('매주 반복 알림을 누르면 가장 가까운 지난 차례의 날로 본다', () {
+      final payload = of(planAlarms(base, now), Slot.evening).first.payload;
+      expect(parsePayload(payload, at(today, '18:05')), (day: today, slot: Slot.evening));
+      expect(parsePayload(payload, at('2026-12-23', '01:00')), (day: today, slot: Slot.evening));
+      expect(parsePayload(payload, at('2026-12-29', '17:59')), (day: today, slot: Slot.evening));
+      expect(parsePayload(payload, at('2026-12-29', '18:00')), (day: '2026-12-29', slot: Slot.evening));
+      expect(parsePayload(payload, at('2027-01-12', '20:00')), (day: '2027-01-12', slot: Slot.evening));
+      expect(parsePayload('2026-12-22|lunch|0|1|exact', now), (day: today, slot: Slot.lunch));
+      expect(parsePayload('엉뚱한 글', now), isNull);
+    });
+
+    test('미리 다 먹은 시간대는 오늘만 빠지고 다음 주부터 다시 울린다', () {
       final d = AppData(
         meds: base.meds,
         logs: {
           today: {(1, Slot.evening): tookIt, (2, Slot.evening): tookIt},
         },
       );
-      expect(planAlarms(d, now, days: 1), isEmpty);
-      expect(planAlarms(d, now, days: 2), hasLength(2));
+      final p = planAlarms(d, now), evening = of(p, Slot.evening);
+      expect(evening.where((a) => a.day == today), isEmpty);
+      final tuesdays = evening.where((a) => a.at.weekday == DateTime.tuesday).toList();
+      expect(tuesdays.every((a) => !a.weekly), isTrue);
+      expect(tuesdays.map((a) => a.at).take(2), [at('2026-12-29', '18:00'), at('2027-01-05', '18:00')]);
+      expect(tuesdays, hasLength(8));
+      expect(evening.where((a) => a.weekly), hasLength(6));
+      expect(of(p, Slot.morning).every((a) => a.weekly), isTrue);
+    });
+
+    test('일부만 먹었으면 남은 약만 오늘 한 번 알린다', () {
+      final d = AppData(
+        meds: base.meds,
+        logs: {
+          today: {(1, Slot.evening): tookIt},
+        },
+      );
+      final first = of(planAlarms(d, now), Slot.evening).firstWhere((a) => a.day == today);
+      expect((first.weekly, first.at, first.body), (false, at(today, '18:00'), '약2'));
+      // 그 시간이 지나면 다시 매주 반복으로 돌아온다.
+      final later = of(planAlarms(d, at(today, '18:01')), Slot.evening);
+      expect(later.every((a) => a.weekly), isTrue);
+      expect(later.map((a) => a.at), contains(at('2026-12-29', '18:00')));
     });
 
     test('이름 숨기기와 알림 끄기', () {
-      final hidden = planAlarms(AppData(meds: base.meds, hideNames: true), now, days: 1).single;
+      final hidden = planAlarms(AppData(meds: base.meds, hideNames: true), now).first;
       expect((hidden.title, hidden.body), ('약 드실 시간이에요', null));
-      expect(planAlarms(AppData(meds: base.meds, alarm: false), now, days: 2), isEmpty);
+      expect(planAlarms(AppData(meds: base.meds, alarm: false), now), isEmpty);
     });
 
     test('미룬 알림은 30분 뒤 한 번, 두 번 미루면 버튼이 없다', () {
       AppData snoozed(int n) =>
           AppData(meds: base.meds, snoozes: {(today, Slot.morning): Snooze(n, now.add(Snooze.delay))});
-      final one = planAlarms(snoozed(1), now, days: 1).last;
-      expect((one.slot, one.at, one.canSnooze), (Slot.morning, at(today, '10:30'), true));
-      expect(planAlarms(snoozed(2), now, days: 1).last.canSnooze, isFalse);
+      final one = planAlarms(snoozed(1), now).last;
+      expect((one.slot, one.at, one.canSnooze, one.weekly), (Slot.morning, at(today, '10:30'), true, false));
+      expect(planAlarms(snoozed(2), now).last.canSnooze, isFalse);
     });
   });
 }

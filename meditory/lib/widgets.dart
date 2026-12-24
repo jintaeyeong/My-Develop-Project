@@ -57,6 +57,7 @@ class Tap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
+    container: true, // 옆의 글과 한 덩어리로 읽히지 않게
     button: true,
     label: label,
     selected: selected,

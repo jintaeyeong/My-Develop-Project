@@ -7,13 +7,58 @@ import 'theme.dart';
 import 'time_editor.dart';
 import 'widgets.dart';
 
+/// "제시간에 알림" 권한을 왜 켜는지 알려 주고, 원하면 폰 설정으로 보낸다.
+Future<void> offerExactAlarms(BuildContext context, Store store) async {
+  final s = Sz.of(context);
+  final accept = await showDialog<bool>(
+    context: context,
+    barrierColor: const Color(0x804A2F1D),
+    builder: (context) => Dialog(
+      backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.all(20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 22, 18, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '약 시간에 딱 맞춰\n알려 드릴까요?',
+              textAlign: TextAlign.center,
+              style: ts(s.big ? 22 : 19, weight: bold),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '지금은 폰이 알림을 한 시간까지 늦출 수 있어요.\n다음 화면에서 스위치를 켜 주세요.',
+              textAlign: TextAlign.center,
+              style: ts(s.big ? 17 : 14, color: C.sub, height: 1.5),
+            ),
+            const SizedBox(height: 16),
+            WideButton('켜러 가기', onTap: () => Navigator.pop(context, true)),
+            const SizedBox(height: 4),
+            TextTap('나중에 할게요', size: s.big ? 17 : 14, color: C.chestnut, onTap: () => Navigator.pop(context, false)),
+          ],
+        ),
+      ),
+    ),
+  );
+  await store.answerExactOffer(accept: accept ?? false);
+}
+
 /// 02 약 추가·수정
 class MedForm extends StatefulWidget {
   const MedForm({super.key, this.med});
   final Med? med;
 
-  static Future<void> open(BuildContext context, [Med? med]) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MedForm(med: med)));
+  static Future<void> open(BuildContext context, [Med? med]) async {
+    final store = StoreScope.of(context), nav = Navigator.of(context);
+    final added = await nav.push(MaterialPageRoute<bool>(builder: (_) => MedForm(med: med)));
+    if (added != true) return;
+    // 처음 약을 담은 뒤에 물어야 왜 필요한지 알 수 있다. 이미 정했으면 폰이 다시 묻지 않는다.
+    if (store.data.alarm && !store.notificationsAllowed) await store.askNotifications();
+    if (nav.mounted && store.shouldOfferExact) await offerExactAlarms(nav.context, store);
+  }
 
   @override
   State<MedForm> createState() => _MedFormState();
@@ -69,9 +114,7 @@ class _MedFormState extends State<MedForm> {
     );
     if (!mounted) return;
     showToast(context, med == null ? '$name 등록 완료! 하루 ${_slots.length}번' : '수정했어요');
-    Navigator.pop(context);
-    // 처음 약을 담은 뒤에 물어야 왜 필요한지 알 수 있다. 이미 정했으면 폰이 다시 묻지 않는다.
-    if (med == null && store.data.alarm && !store.notificationsAllowed) await store.askNotifications();
+    Navigator.pop(context, med == null);
   }
 
   Future<void> _delete() async {

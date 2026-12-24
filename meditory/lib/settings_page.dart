@@ -110,6 +110,8 @@ class SettingsPage extends StatelessWidget {
                   ),
                 ),
               const Divider(color: C.line, height: 13),
+              _ExactRow(store),
+              const Divider(color: C.line, height: 13),
               toggle('잠금 화면에 약 이름 숨기기', '"약 드실 시간이에요"만 보여요', data.hideNames, store.setHideNames),
             ],
           ),
@@ -128,5 +130,49 @@ class SettingsPage extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// "제시간에 알림": 폰의 "알람 및 리마인더" 권한 상태. 꺼져 있으면 폰 설정으로 보낸다.
+class _ExactRow extends StatelessWidget {
+  const _ExactRow(this.store);
+  final Store store;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context), on = store.exactAllowed;
+    final row = Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('제시간에 알림', style: ts(s.body, weight: FontWeight.w500)),
+              Text(on ? '약 시간에 맞춰 울려요' : '지금은 한 시간까지 늦을 수 있어요', style: ts(s.big ? 16 : 13, color: C.sub)),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          constraints: BoxConstraints(minHeight: s.buttonHeight),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          decoration: BoxDecoration(color: on ? null : C.kernel, borderRadius: BorderRadius.circular(99)),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(
+              on ? '켜짐' : '켜기',
+              style: ts(s.button, color: C.chestnut, weight: bold),
+            ),
+          ),
+        ),
+      ],
+    );
+    return on
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: MergeSemantics(child: row),
+          )
+        : Tap(label: '제시간에 알림 꺼짐, 누르면 폰 설정에서 켜기', onTap: store.openExactSettings, child: row);
   }
 }
