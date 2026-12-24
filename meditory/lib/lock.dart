@@ -212,36 +212,40 @@ class _LockScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Sz.of(context);
-    return Scaffold(
-      backgroundColor: C.cream,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Squirrel('hello', size: 180, label: '알약을 안은 다람쥐'),
-                const SizedBox(height: 24),
-                if (onUnlock != null) ...[
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      '메디토리가 잠겨 있어요',
-                      textAlign: TextAlign.center,
-                      style: ts(s.hero, weight: bold),
+    // 크림색 바탕이라 상태 표시줄의 시계와 아이콘은 어두운 색이어야 보인다.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        backgroundColor: C.cream,
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Squirrel('hello', size: 180, label: '알약을 안은 다람쥐'),
+                  const SizedBox(height: 24),
+                  if (onUnlock != null) ...[
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        '메디토리가 잠겨 있어요',
+                        textAlign: TextAlign.center,
+                        style: ts(s.hero, weight: bold),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '지문, 얼굴, 폰 비밀번호로 열 수 있어요',
-                    textAlign: TextAlign.center,
-                    style: ts(s.big ? 18 : 15, color: C.sub),
-                  ),
-                  const SizedBox(height: 28),
-                  WideButton('잠금 풀기', onTap: onUnlock!),
+                    const SizedBox(height: 8),
+                    Text(
+                      '지문, 얼굴, 폰 비밀번호로 열 수 있어요',
+                      textAlign: TextAlign.center,
+                      style: ts(s.big ? 18 : 15, color: C.sub),
+                    ),
+                    const SizedBox(height: 28),
+                    WideButton('잠금 풀기', onTap: onUnlock!),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
