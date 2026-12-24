@@ -55,8 +55,7 @@ class MedForm extends StatefulWidget {
     final store = StoreScope.of(context), nav = Navigator.of(context);
     final added = await nav.push(MaterialPageRoute<bool>(builder: (_) => MedForm(med: med)));
     if (added != true) return;
-    // 처음 약을 담은 뒤에 물어야 왜 필요한지 알 수 있다. 이미 정했으면 폰이 다시 묻지 않는다.
-    if (store.data.alarm && !store.notificationsAllowed) await store.askNotifications();
+    // 알림 권한은 온보딩에서만 묻는다. 여기서는 제시간에 알림만 한 번 권한다.
     if (nav.mounted && store.shouldOfferExact) await offerExactAlarms(nav.context, store);
   }
 

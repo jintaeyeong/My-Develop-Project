@@ -116,15 +116,18 @@ void main() {
     expect(await repo.snooze(today, Slot.morning, now), isFalse);
   });
 
-  test('초기화하면 글씨 크기만 남는다', () async {
+  test('초기화하면 글씨 크기만 남고 온보딩부터 다시 나온다', () async {
     final repo = await memoryRepo();
     final s = await storeWith(repo);
-    await s.answerBig(true);
+    await s.setBig(true);
+    await s.finishOnboarding();
     await s.setHideNames(true);
+    expect(s.data.needsOnboarding, isFalse);
     await s.reset();
     expect(s.data.meds, isEmpty);
     expect(s.data.logs, isEmpty);
-    expect((s.data.big, s.data.askedBig, s.data.hideNames), (true, true, false));
+    expect((s.data.big, s.data.onboarded, s.data.hideNames), (true, false, false));
+    expect(s.data.needsOnboarding, isTrue);
   });
 
   test('제시간에 알림은 한 번만 권하고, 권한이 바뀌면 알림을 다시 맞춘다', () async {
@@ -148,5 +151,15 @@ void main() {
 
     await s.reset();
     expect(s.data.askedExact, isTrue);
+  });
+
+  test('이미 약이 있는 사람에게는 온보딩이 나오지 않는다', () async {
+    final repo = await memoryRepo();
+    expect((await repo.load()).needsOnboarding, isTrue);
+    final s = await storeWith(repo);
+    expect((s.data.onboarded, s.data.needsOnboarding), (false, false));
+    // 약을 지워도 다시 나오지 않는다.
+    await s.deleteMed(s.data.meds.single);
+    expect(s.data.needsOnboarding, isFalse);
   });
 }

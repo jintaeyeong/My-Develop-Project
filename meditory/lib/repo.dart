@@ -91,7 +91,7 @@ CREATE TABLE snoozes(
               : TimeRange(s['time.${x.name}']!.substring(0, 5), s['time.${x.name}']!.substring(6)),
       },
       big: s['big'] == '1',
-      askedBig: s['askedBig'] == '1',
+      onboarded: s['onboarded'] == '1',
       askedExact: s['askedExact'] == '1',
       alarm: s['alarm'] != '0',
       hideNames: s['hideNames'] == '1',
@@ -227,11 +227,11 @@ CREATE TABLE snoozes(
     return true;
   });
 
-  /// 처음 상태로. 글씨 크기 선택과 이미 한 안내만 남긴다.
+  /// 처음 상태로. 온보딩부터 다시 나온다. 글씨 크기와 이미 거절한 제시간 알림 안내만 남긴다.
   Future<void> reset() => _db.transaction((t) async {
     for (final table in ['meds', 'schedules', 'dose_logs', 'snoozes']) {
       await t.delete(table);
     }
-    await t.delete('settings', where: "key NOT IN ('big', 'askedBig', 'askedExact')");
+    await t.delete('settings', where: "key NOT IN ('big', 'askedExact')");
   });
 }

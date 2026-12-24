@@ -134,10 +134,7 @@ class Store extends ChangeNotifier {
 
   Future<void> setBig(bool on) => _flag('big', on);
   Future<void> setHideNames(bool on) => _flag('hideNames', on);
-  Future<void> answerBig(bool on) async {
-    await _repo.setFlag('askedBig', true);
-    await setBig(on);
-  }
+  Future<void> finishOnboarding() => _flag('onboarded', true);
 
   Future<void> setAlarm(bool on) async {
     await _flag('alarm', on);
@@ -145,6 +142,12 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> askNotifications() => _askPhone(alarms.requestPermission);
+
+  /// 폰이 더는 묻지 않으면(이미 거절함) 폰 설정을 연다.
+  Future<void> enableNotifications() async {
+    await askNotifications();
+    if (!notificationsAllowed) await alarms.openSettings();
+  }
 
   /// 첫 약을 담은 뒤 딱 한 번 "제시간에 알림"을 권한다. 거절하면 설정 화면에만 남는다.
   bool get shouldOfferExact => data.alarm && notificationsAllowed && !exactAllowed && !data.askedExact;

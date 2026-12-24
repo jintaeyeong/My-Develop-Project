@@ -11,9 +11,11 @@ void main() {
   testWidgets('약 추가', (tester) async {
     await app.main();
     await tester.pumpAndSettle();
-    if (find.text('지금 크기가 좋아요').evaluate().isNotEmpty) {
-      await tester.tap(find.text('지금 크기가 좋아요'));
-      await tester.pumpAndSettle();
+    if (find.text('건너뛰기').evaluate().isNotEmpty) {
+      for (final t in ['건너뛰기', '이 크기로 할게요', '나중에 할게요']) {
+        await tester.tap(find.text(t));
+        await tester.pumpAndSettle();
+      }
     }
     Future<void> add(String name, List<String> slots) async {
       final first = find.text('+ 첫 약 담기');

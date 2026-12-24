@@ -6,6 +6,7 @@ import 'alarm_page.dart';
 import 'alarms.dart';
 import 'history_page.dart';
 import 'meds_page.dart';
+import 'onboarding.dart';
 import 'settings_page.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -32,7 +33,10 @@ class MeditoryApp extends StatelessWidget {
       locale: const Locale('ko'),
       supportedLocales: const [Locale('ko')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      home: Home(taps: taps, launch: launch),
+      home: Builder(
+        builder: (context) =>
+            StoreScope.of(context).data.needsOnboarding ? const Onboarding() : Home(taps: taps, launch: launch),
+      ),
     ),
   );
 }
@@ -73,50 +77,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
-  Future<void> _start() async {
+  void _start() {
     unawaited(_store.refresh());
     if (widget.launch != null) _openAlarm(widget.launch!);
-    if (!_store.data.askedBig) await _askBig();
-  }
-
-  Future<void> _askBig() async {
-    final big = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: const Color(0x804A2F1D),
-      builder: (context) => PopScope(
-        canPop: false,
-        child: Dialog(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          constraints: const BoxConstraints(maxWidth: 300),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(18, 22, 18, 10),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '글씨를 크게 볼까요?',
-                  textAlign: TextAlign.center,
-                  style: ts(21, weight: bold),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '설정에서 언제든 바꿀 수 있어요',
-                  textAlign: TextAlign.center,
-                  style: ts(16, color: C.sub),
-                ),
-                const SizedBox(height: 16),
-                WideButton('크게 볼게요', size: 19, onTap: () => Navigator.pop(context, true)),
-                const SizedBox(height: 4),
-                TextTap('지금 크기가 좋아요', size: 16, color: C.chestnut, onTap: () => Navigator.pop(context, false)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    await _store.answerBig(big ?? false);
   }
 
   void _openAlarm(AlarmTarget t) {

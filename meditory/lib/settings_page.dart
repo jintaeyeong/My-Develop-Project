@@ -167,7 +167,7 @@ class SettingsPage extends StatelessWidget {
                       Expanded(
                         child: Text('폰 설정에서 알림이 꺼져 있어요', style: ts(s.big ? 16 : 13, color: C.orange)),
                       ),
-                      TextTap('켜러 가기', color: C.chestnut, weight: bold, onTap: store.alarms.openSettings),
+                      TextTap('켜러 가기', color: C.chestnut, weight: bold, onTap: store.enableNotifications),
                     ],
                   ),
                 ),

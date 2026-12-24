@@ -24,18 +24,20 @@ void main() {
     bool big = false,
     double scale = 1,
     List<String> names = const [longName],
-    bool asked = true,
+    bool onboarded = true,
     bool exact = true,
     double width = 360,
+    double height = 760,
   }) async {
     tester.view
-      ..physicalSize = Size(width * 3, 760 * 3)
+      ..physicalSize = Size(width * 3, height * 3)
       ..devicePixelRatio = 3;
     tester.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     final store = await Store.open(await memoryRepo(), FakeAlarms()..exact = exact, clock: () => at(today, '09:12'));
-    if (asked) await store.answerBig(big);
+    await store.setBig(big);
+    if (onboarded) await store.finishOnboarding();
     for (final n in names) {
       await store.saveMed(null, name: n, dose: 1, unit: '정', meal: '식후', stock: 30, slots: [Slot.morning]);
     }
@@ -79,12 +81,93 @@ void main() {
     expect(find.text('되돌리기'), findsNothing);
   });
 
-  testWidgets('처음 켜면 글씨 크기를 한 번 묻고, 빈 바구니에서 약을 담는다', (tester) async {
-    final store = await start(tester, names: [], asked: false);
+  group('온보딩', () {
+    Future<void> tap(WidgetTester tester, String text) async {
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('건너뛰기는 글씨 크기로 가고, 고르면 바로 커지고, 뒤로 가기는 앞 장으로 간다', (tester) async {
+      final store = await start(tester, names: [], onboarded: false);
+      final alarms = store.alarms as FakeAlarms..ok = false;
+      expect(find.text('약 드실 시간,\n메디토리가 챙겨 드려요'), findsOneWidget);
+      expect(find.bySemanticsLabel('4장 중 1장'), findsOneWidget);
+      expect(find.text('개인정보 처리방침 보기'), findsOneWidget);
+      await tap(tester, '다음');
+      expect(find.text('먹고 나서\n[복용]만 누르세요'), findsOneWidget);
+      await tap(tester, '건너뛰기');
+      expect(find.bySemanticsLabel('4장 중 3장'), findsOneWidget);
+      expect(find.text('건너뛰기'), findsNothing);
+
+      double titleSize() => tester.widget<Text>(find.text('글씨 크기를\n골라 주세요')).style!.fontSize!;
+      final before = titleSize();
+      await tap(tester, '크게');
+      expect(store.data.big, isTrue);
+      expect(titleSize(), greaterThan(before));
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('4장 중 2장'), findsOneWidget);
+      await tester.fling(find.byType(PageView), const Offset(-300, 0), 1000); // 옆으로 밀기
+      await tester.pumpAndSettle();
+      await tap(tester, '이 크기로 할게요');
+      expect(find.text('약 드실 시간에\n알려 드릴까요?'), findsOneWidget);
+
+      // 나중에 해도 그대로 끝나고, 권한은 묻지 않는다.
+      await tap(tester, '나중에 할게요');
+      expect((alarms.asked, store.data.onboarded), (0, true));
+      expect(find.text('바구니가 비어 있어요'), findsOneWidget);
+    });
+
+    testWidgets('[알림 받기]를 눌렀을 때만 알림 권한을 묻고, 초기화하면 다시 나온다', (tester) async {
+      final store = await start(tester, names: [], onboarded: false);
+      final alarms = store.alarms as FakeAlarms..ok = false;
+      await tap(tester, '건너뛰기');
+      await tap(tester, '이 크기로 할게요');
+      expect(alarms.asked, 0);
+      await tap(tester, '알림 받기');
+      expect(alarms.asked, 1);
+      expect(find.text('바구니가 비어 있어요'), findsOneWidget);
+
+      await tap(tester, '설정');
+      await tester.scrollUntilVisible(find.text('초기화'), 200, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      await tap(tester, '초기화');
+      await tap(tester, '모두 지우기');
+      expect(find.text('약 드실 시간,\n메디토리가 챙겨 드려요'), findsOneWidget);
+    });
+
+    testWidgets('이미 약이 있으면 나오지 않는다', (tester) async {
+      await start(tester, names: ['비타민D'], onboarded: false);
+      expect(find.bySemanticsLabel('4장 중 1장'), findsNothing);
+      expect(find.text('비타민D'), findsOneWidget);
+    });
+
+    // 작은 화면(320x568), 크게 보기, 폰 글씨 최대에서도 아래 버튼이 눌린다(가려지면 tap이 실패한다).
+    for (final (big, scale) in [(false, 1.0), (true, 1.3), (true, 2.0)]) {
+      testWidgets('작은 화면에서도 버튼이 안 가려진다: 크게 보기 $big, 폰 글씨 $scale배', (tester) async {
+        final store = await start(tester, names: [], onboarded: false, big: big, scale: scale, width: 320, height: 568);
+        await tap(tester, '건너뛰기');
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel('4장 중 1장'), findsOneWidget);
+        await tap(tester, '다음');
+        await tap(tester, '다음');
+        await tester.ensureVisible(find.text('기본'));
+        await tester.pumpAndSettle();
+        await tap(tester, '기본');
+        await tap(tester, '이 크기로 할게요');
+        await tap(tester, '나중에 할게요');
+        expect(store.data.onboarded, isTrue);
+      });
+    }
+  });
+
+  testWidgets('빈 바구니에서 첫 약을 담는다', (tester) async {
+    final store = await start(tester, names: [], big: true);
     (store.alarms as FakeAlarms).ok = false;
-    await tester.tap(find.text('크게 볼게요'));
-    await tester.pumpAndSettle();
-    expect(store.data.big, isTrue);
     expect(find.text('바구니가 비어 있어요'), findsOneWidget);
 
     await tester.ensureVisible(find.text('+ 첫 약 담기'));
@@ -107,7 +190,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.data.activeMeds.single.slots, [Slot.evening]);
     expect(find.text(longName), findsOneWidget);
-    expect((store.alarms as FakeAlarms).asked, 1);
+    expect((store.alarms as FakeAlarms).asked, 0); // 알림 권한은 온보딩에서만 묻는다
   });
 
   testWidgets('첫 약을 담으면 제시간에 알림을 한 번 권하고, 거절하면 설정에만 남는다', (tester) async {
@@ -197,7 +280,7 @@ void main() {
 
     testWidgets('처리방침 주소가 비어 있으면 줄을 숨기고, 있으면 보인다. 브라우저를 못 열면 안내한다', (tester) async {
       final store = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => at(today, '09:12'));
-      await store.answerBig(true);
+      await store.setBig(true);
       Widget page(String privacy) => StoreScope(
         store: store,
         child: MaterialApp(

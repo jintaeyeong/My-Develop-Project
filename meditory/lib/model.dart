@@ -148,7 +148,7 @@ class AppData {
     this.snoozes = const {},
     this.times = defaultTimes,
     this.big = false,
-    this.askedBig = false,
+    this.onboarded = false,
     this.askedExact = false,
     this.alarm = true,
     this.hideNames = false,
@@ -159,7 +159,10 @@ class AppData {
   final Map<String, Map<(int, Slot), DoseLog>> logs;
   final Map<(String, Slot), Snooze> snoozes;
   final Map<Slot, TimeRange> times;
-  final bool big, askedBig, askedExact, alarm, hideNames;
+  final bool big, onboarded, askedExact, alarm, hideNames;
+
+  /// 처음 켠 사람에게만 온보딩을 보여 준다. 이미 약이나 기록이 있으면 건너뛴다.
+  bool get needsOnboarding => !onboarded && meds.isEmpty && logs.isEmpty;
 
   List<Med> get activeMeds => [
     for (final m in meds)
