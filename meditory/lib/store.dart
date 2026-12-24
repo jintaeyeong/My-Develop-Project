@@ -305,14 +305,23 @@ class Store extends ChangeNotifier {
   Future<void> setHideNames(bool on) => _flag('hideNames', on);
 
   /// 앱 잠금을 켜거나 끈다. 켤 때도 끌 때도 폰의 잠금 확인을 한 번 거친다.
+  /// 설정에서 앱 잠금을 켜거나 끄려고 폰의 확인 창을 띄운 동안. 그 창 때문에 앱이 뒤로 간 것처럼
+  /// 보여도 다시 잠그지 않는다.
+  bool confirmingLock = false;
+
   Future<LockChange> setAppLock(bool on) async {
     if (on && !await locker.available()) return LockChange.noDeviceLock;
     // 끌 때 폰의 화면 잠금이 이미 없으면 확인할 방법이 없으니 그냥 끈다.
     final canAsk = on || await locker.available();
-    if (canAsk && !await locker.authenticate(on ? '앱 잠금을 켜려면 확인해 주세요' : '앱 잠금을 끄려면 확인해 주세요')) {
-      return LockChange.cancelled;
+    confirmingLock = true;
+    try {
+      if (canAsk && !await locker.authenticate(on ? '앱 잠금을 켜려면 확인해 주세요' : '앱 잠금을 끄려면 확인해 주세요')) {
+        return LockChange.cancelled;
+      }
+      await _flag('appLock', on);
+    } finally {
+      confirmingLock = false;
     }
-    await _flag('appLock', on);
     return LockChange.done;
   }
 

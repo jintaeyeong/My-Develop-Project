@@ -91,7 +91,8 @@ class FakeLock implements Locker {
   bool? private;
 
   /// 폰을 켠 뒤 흐른 시간.
-  Duration up = const Duration(hours: 1);
+  /// 확인 창이 떠 있는 동안 일어나는 일(앱이 잠깐 뒤로 간 것처럼 보이는 것)을 흉내 낸다.
+  Future<void> Function()? whileAsking;
 
   @override
   Future<bool> available() async => hasDeviceLock;
@@ -100,12 +101,10 @@ class FakeLock implements Locker {
   Future<bool> authenticate(String reason) async {
     asked++;
     reasons.add(reason);
+    await whileAsking?.call();
     return pass;
   }
 
   @override
   Future<void> setPrivate(bool on) async => private = on;
-
-  @override
-  Future<Duration?> uptime() async => up;
 }

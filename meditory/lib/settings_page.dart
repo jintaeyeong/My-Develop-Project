@@ -181,7 +181,7 @@ class SettingsPage extends StatelessWidget {
         label('잠금'),
         SoftCard(
           padding: pad,
-          child: toggle('앱 잠금', '앱을 열 때 지문, 얼굴, 폰 비밀번호로 확인해요', data.appLock, (on) => _setAppLock(context, on)),
+          child: toggle('앱 잠금', '앱을 열 때마다 지문, 얼굴, 폰 비밀번호로 확인해요', data.appLock, (on) => _setAppLock(context, on)),
         ),
         label('데이터'),
         SoftCard(

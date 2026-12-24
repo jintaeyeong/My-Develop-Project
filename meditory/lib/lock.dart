@@ -9,9 +9,6 @@ import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// 다른 앱에 갔다가 이 시간이 지나 돌아오면 다시 잠근다.
-const lockAfter = Duration(minutes: 1);
-
 /// 폰의 잠금(지문, 얼굴, 폰 비밀번호·PIN·패턴)으로 확인하는 일. 앱 전용 비밀번호는 없다.
 /// 테스트에서는 가짜로 바꾼다.
 abstract class Locker {
@@ -23,9 +20,6 @@ abstract class Locker {
 
   /// 최근 앱 목록의 미리보기에서 내용을 가릴지.
   Future<void> setPrivate(bool on);
-
-  /// 폰을 켠 뒤 흐른 시간(잠든 시간 포함). 폰 시계를 바꿔도 달라지지 않는다. 알 수 없으면 null.
-  Future<Duration?> uptime();
 }
 
 /// 잠금을 쓰지 않을 때(테스트 기본값).
@@ -37,8 +31,6 @@ class NoLock implements Locker {
   Future<bool> authenticate(String reason) async => false;
   @override
   Future<void> setPrivate(bool on) async {}
-  @override
-  Future<Duration?> uptime() async => null;
 }
 
 class DeviceLock implements Locker {
@@ -73,16 +65,6 @@ class DeviceLock implements Locker {
       await _channel.invokeMethod<void>('setPrivate', on);
     } catch (_) {}
   }
-
-  @override
-  Future<Duration?> uptime() async {
-    try {
-      final ms = await _channel.invokeMethod<int>('uptime');
-      return ms == null ? null : Duration(milliseconds: ms);
-    } catch (_) {
-      return null;
-    }
-  }
 }
 
 /// 앱 잠금이 켜져 있으면 내용을 가리고 폰의 잠금 확인을 거친다.
@@ -104,10 +86,12 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
   /// 잠겨 있다(확인해야 열린다).
   bool _locked = false;
 
-  /// 앱을 떠나 있는 동안 내용을 가려 둔다. 금방 돌아오면 확인 없이 걷는다.
+  /// 앱이 잠깐 비활성인 동안(알림 센터, 권한 창, 앱 전환 화면) 내용을 가려 둔다. 돌아오면 그냥 걷는다.
   bool _veil = false;
-  bool _asking = false, _resumed = true, _lockOn = false;
-  Future<Duration?>? _leftAt;
+  bool _asking = false, _lockOn = false;
+
+  /// 앱이 뒤로 갔다(다른 앱, 홈, 화면 끔). 돌아오면 확인 창을 한 번 띄운다.
+  bool _askOnReturn = false;
 
   @override
   void initState() {
@@ -154,34 +138,28 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final resumed = state == AppLifecycleState.resumed;
-    if (resumed == _resumed) return;
-    _resumed = resumed;
-    // 폰의 잠금 확인 창이 떠 있는 동안에도 앱은 잠깐 뒤로 간 것처럼 보인다.
-    if (_asking || !_lockOn) return;
-    if (!resumed) {
-      if (_locked) return;
-      // 떠나는 순간부터 가려 두어, 돌아왔을 때 내용이 잠깐이라도 비치지 않게 한다.
-      FocusManager.instance.primaryFocus?.unfocus();
-      _leftAt = _store.locker.uptime();
-      setState(() => _veil = true);
-    } else if (_locked) {
-      unawaited(_ask());
-    } else if (_veil) {
-      unawaited(_comeBack());
-    }
-  }
-
-  Future<void> _comeBack() async {
-    final left = await _leftAt, now = await _store.locker.uptime();
-    if (!mounted) return;
-    // 시간을 알 수 없거나 거꾸로 갔으면 잠근다.
-    final away = left == null || now == null ? null : now - left;
-    if (away != null && !away.isNegative && away < lockAfter) {
-      setState(() => _veil = false);
-    } else {
-      setState(() => _locked = true);
-      unawaited(_ask());
+    // 폰의 잠금 확인 창이 떠 있는 동안에는 앱이 비활성이 되거나 뒤로 간 것처럼 보인다.
+    // 그 때문에 다시 잠그거나 다시 묻지 않는다.
+    if (!_lockOn || _asking || _store.confirmingLock) return;
+    switch (state) {
+      case AppLifecycleState.inactive:
+        // 떠나는 순간부터 가려 두어, 앱 전환 화면이나 돌아오는 순간에 내용이 비치지 않게 한다.
+        if (_locked || _veil) return;
+        FocusManager.instance.primaryFocus?.unfocus();
+        setState(() => _veil = true);
+      case AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached:
+        // 앱이 뒤로 갔다. 얼마나 있다 오든 돌아올 때 다시 확인한다.
+        _askOnReturn = true;
+        if (_locked) return;
+        FocusManager.instance.primaryFocus?.unfocus();
+        setState(() => _locked = true);
+      case AppLifecycleState.resumed:
+        if (_askOnReturn) {
+          _askOnReturn = false;
+          unawaited(_ask());
+        } else if (_veil && !_locked) {
+          setState(() => _veil = false);
+        }
     }
   }
 
