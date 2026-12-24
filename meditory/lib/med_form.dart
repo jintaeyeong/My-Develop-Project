@@ -108,6 +108,9 @@ class _MedFormState extends State<MedForm> {
   /// 먹는 때의 이력을 이어 갈 약. 종류를 바꾸는 중이면 새 약처럼 다룬다.
   Med? get _base => _converting ? null : widget.med;
   late int _gap = widget.med?.gap ?? 0;
+
+  /// 처방받은 곳(선택). 종류를 바꾸거나 다시 먹을 때 이어지고, 하나 더 추가할 때는 비운다.
+  late final _place = TextEditingController(text: widget.med?.place);
   late Set<Slot> _slots = {...?widget.med?.slots};
   late Set<int> _days = {...widget.med?.days ?? everyDay};
 
@@ -124,8 +127,19 @@ class _MedFormState extends State<MedForm> {
   final _nameKey = GlobalKey(), _doseKey = GlobalKey(), _slotsKey = GlobalKey();
   final _stockKey = GlobalKey(), _daysKey = GlobalKey();
 
-  String _snapshot() =>
-      [_kind, _name.text.trim(), _dose, _unit, _stock.text.trim(), _slotList, _dayList, _start, _meal, _gap].join('|');
+  String _snapshot() => [
+    _kind,
+    _name.text.trim(),
+    _dose,
+    _unit,
+    _stock.text.trim(),
+    _slotList,
+    _dayList,
+    _start,
+    _meal,
+    _gap,
+    _place.text.trim(),
+  ].join('|');
 
   bool get _dirty => _snapshot() != _initial;
 
@@ -133,6 +147,7 @@ class _MedFormState extends State<MedForm> {
   void dispose() {
     _name.dispose();
     _stock.dispose();
+    _place.dispose();
     _doseText.dispose();
     _scroll.dispose();
     super.dispose();
@@ -234,6 +249,7 @@ class _MedFormState extends State<MedForm> {
     setState(() {
       _name.clear();
       _stock.clear();
+      _place.clear();
       _dose = amountScale;
       _unit = '정';
       _doseText.text = amountText(_dose);
@@ -372,6 +388,7 @@ class _MedFormState extends State<MedForm> {
         slots: _slotList,
         days: _dayList,
         gap: _gap,
+        place: _place.text.trim(),
       );
       toast('$name 약통으로 돌아왔어요', null);
       if (nav.mounted) nav.pop(true);
@@ -400,6 +417,7 @@ class _MedFormState extends State<MedForm> {
         days: _dayList,
         start: _start,
         gap: _gap,
+        place: _place.text.trim(),
       );
       toast('$name ${_kind.into} 바꿨어요', undo);
       if (nav.mounted) nav.pop();
@@ -419,11 +437,20 @@ class _MedFormState extends State<MedForm> {
     _saving = true;
     Undo? undoFill;
     if (_rescue) {
-      await store.saveRescueMed(med, name: name, dose: _dose, unit: _unit, stock: stock, gap: _gap);
+      await store.saveRescueMed(
+        med,
+        name: name,
+        dose: _dose,
+        unit: _unit,
+        stock: stock,
+        gap: _gap,
+        place: _place.text.trim(),
+      );
     } else {
       undoFill = await store.saveMed(
         med,
         kind: _kind,
+        place: _place.text.trim(),
         name: name,
         dose: _dose,
         unit: _unit,
@@ -518,6 +545,18 @@ class _MedFormState extends State<MedForm> {
     final hint = ts(s.big ? 15 : 12, color: C.sub);
 
     // 접어 둔 칸의 한 줄 요약: "매일 · 오늘부터 · 식후", "월·수·금 · 12월 20일부터 · 식전".
+    // 처방받은 곳: 안 적어도 된다. 남의 눈에 띄지 않게 접힌 요약에는 넣지 않는다.
+    final placeField = [
+      label('처방받은 곳 (선택)'),
+      _Field(
+        key: const Key('place'),
+        controller: _place,
+        label: '처방받은 곳, 선택',
+        hint: '예: 튼튼내과',
+        formatters: [LengthLimitingTextInputFormatter(40)],
+        onChanged: (_) => setState(() {}),
+      ),
+    ];
     final summary = _rescue
         ? '' // 비상약에는 이 칸들이 없다
         : [
@@ -906,8 +945,10 @@ class _MedFormState extends State<MedForm> {
                                   ChoiceBox(text: x, on: x == _meal, onTap: () => setState(() => _meal = x)),
                               ],
                             ),
+                            ...placeField,
                           ],
                         ],
+                        if (_rescue) ...placeField,
                         if (widget.med != null && !widget.revive)
                           Padding(
                             padding: const EdgeInsets.only(top: 22),

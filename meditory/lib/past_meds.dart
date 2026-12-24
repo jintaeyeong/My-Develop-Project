@@ -110,6 +110,7 @@ class PastMedPage extends StatelessWidget {
       if (use.count > 0) ('먹은 횟수', '${use.count}번'),
       if (use.last != null) ('마지막으로 먹은 때', '${longDate(dayKey(use.last!))} ${clockText(use.last!)}'),
       if (use.reasons.isNotEmpty) ('먹은 이유', use.reasons.join(', ')),
+      if (m.place.isNotEmpty) ('처방받은 곳', m.place),
     ];
     return _Page(
       title: '지난 약',

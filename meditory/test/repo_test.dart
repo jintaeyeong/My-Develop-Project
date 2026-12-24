@@ -607,6 +607,115 @@ void main() {
     );
   });
 
+  group('처방받은 곳', () {
+    test('버전 4 파일을 열면 약, 종류, 기록, 지난 약이 그대로이고 처방받은 곳은 비어 있다', () async {
+      final dir = await Directory.systemTemp.createTemp('meditory');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/old.db';
+      await File('test/fixtures/meditory_v4.db').copy(path);
+      final repo = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+      final s = await Store.open(repo, FakeAlarms(), clock: () => at(today, '10:00'));
+      expect(s.data.meds.map((m) => '${m.kind.name} ${m.name} ${m.stockText} ${m.gap} ${m.endedOn}'), [
+        'daily 혈압약 14정 0 null',
+        'daily 시럽 92.5mL 0 null',
+        'daily 주사 4번 0 null',
+        'supplement 비타민D 30정 0 null',
+        'asNeeded 두통약 7정 4 null',
+        'daily 감기약 0정 0 2026-12-15',
+      ]);
+      expect(s.data.meds.every((m) => m.place.isEmpty), isTrue);
+      expect((s.data.rescues.single.reason, s.data.pastMeds.single.name), ('두통', '감기약'));
+      expect(s.data.doses('2026-12-10').any((d) => d.med.name == '감기약' && d.taken), isTrue);
+      expect(s.data.doses(today).where((d) => d.taken), isNotEmpty);
+
+      // 옮긴 뒤 적을 수 있고, 다시 열어도 남는다.
+      final m = s.data.meds.first;
+      await s.saveMed(
+        m,
+        name: m.name,
+        dose: m.dose,
+        unit: m.unit,
+        meal: m.meal,
+        stock: m.stock,
+        slots: m.slots,
+        place: '튼튼내과',
+      );
+      await repo.close();
+      final again = await Store.open(
+        await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate),
+        FakeAlarms(),
+        clock: () => at(today, '10:00'),
+      );
+      expect((again.data.meds.first.place, again.data.meds.first.stock, again.data.meds.length), ('튼튼내과', 140, 6));
+    });
+
+    test('종류 바꾸기와 다시 먹기에서 이어지고, 완전히 지우기와 초기화 때 함께 지워진다', () async {
+      final dir = await Directory.systemTemp.createTemp('meditory');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/place.db';
+      final repo = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+      final s = await Store.open(repo, FakeAlarms(), clock: () => at(today, '09:12'));
+      await s.saveMed(
+        null,
+        name: '혈압약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 100,
+        slots: [Slot.morning],
+        place: '튼튼내과',
+      );
+      await s.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0, place: '바른약국');
+      await s.saveMed(null, name: '비타민D', dose: 10, unit: '정', meal: '식후', stock: 100, slots: [Slot.morning]);
+      expect(s.data.meds.map((m) => m.place), ['튼튼내과', '바른약국', '']);
+
+      // 종류 바꾸기: 새 약과 지난 약 모두에 남는다.
+      final pill = s.data.meds.first;
+      await s.convertMed(
+        pill,
+        kind: MedKind.asNeeded,
+        name: pill.name,
+        dose: 10,
+        unit: '정',
+        meal: '',
+        stock: 100,
+        place: pill.place,
+      );
+      expect(s.data.meds.where((m) => m.name == '혈압약').map((m) => m.place), ['튼튼내과', '튼튼내과']);
+      // 다시 먹기: 고쳐 적은 값으로 이어진다.
+      final past = s.data.pastMeds.single;
+      await s.reviveMed(
+        past,
+        kind: past.kind,
+        name: past.name,
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 30,
+        slots: [Slot.morning],
+        days: everyDay,
+        gap: 0,
+        place: '튼튼내과 2층',
+      );
+      expect(s.data.meds.first.place, '튼튼내과 2층');
+
+      // 완전히 지우기: 그 약의 줄이 사라지니 처방받은 곳도 남지 않는다.
+      await s.stopMed(s.data.meds.first);
+      await s.purgeMed(s.data.pastMeds.single);
+      Future<List<Object?>> places() async {
+        final db = await databaseFactoryFfiNoIsolate.openDatabase(path);
+        final rows = await db.rawQuery('SELECT place FROM meds ORDER BY id');
+        return [for (final r in rows) r['place']];
+      }
+
+      expect(await places(), ['바른약국', '', '튼튼내과']);
+      // 초기화: 모두 지워진다.
+      await s.reset();
+      expect(s.data.meds, isEmpty);
+      expect(await places(), isEmpty);
+    });
+  });
+
   group('약 채우기', () {
     test('0개에서 채우면 같은 약을 그대로 이어서 쓴다. 지난 기록과 먹는 때는 그대로', () async {
       var now = at(today, '09:12');
@@ -771,6 +880,8 @@ void main() {
         expect(s.data.meds.every((m) => !m.rescue && m.gap == 0), isTrue);
         // 영양제 종류가 생기기 전의 약은 모두 평소 먹는 약 그대로다.
         expect(s.data.meds.every((m) => m.kind == MedKind.daily), isTrue);
+        // 처방받은 곳 칸이 생기기 전의 약은 비어 있다.
+        expect(s.data.meds.every((m) => m.place.isEmpty), isTrue);
         expect((s.data.dailyMeds.length, s.data.supplements.length), (meds.length, 0));
         expect(s.data.doses(today).where((d) => d.taken), isNotEmpty);
         expect(s.data.rescues, isEmpty);

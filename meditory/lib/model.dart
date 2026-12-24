@@ -158,6 +158,7 @@ class Med {
     required this.stock,
     this.schedules = const [],
     this.gap = 0,
+    this.place = '',
     this.endedOn,
   });
 
@@ -174,6 +175,9 @@ class Med {
   /// 비상약을 다시 먹기까지의 간격(시간). 0이면 없음.
   final int gap;
 
+  /// 처방받은 곳(선택). 약 등록·수정과 지난 약 상세에서만 보인다.
+  final String place;
+
   /// 그만 먹기로 한 날(지난 약으로 옮긴 날). 이날부터는 먹을 약에서 빠지고 그 전 기록은 남는다.
   final String? endedOn;
 
@@ -187,6 +191,7 @@ class Med {
     stock: stock,
     schedules: schedules,
     gap: gap,
+    place: place,
     endedOn: endedOn,
   );
 

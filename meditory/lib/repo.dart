@@ -16,14 +16,15 @@ class Repo {
     final db = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'meditory.db'),
       options: OpenDatabaseOptions(
-        version: 4,
+        version: 5,
         // 뒤에서 도는 쪽이 닫아도 앱의 연결이 끊기지 않게 따로 연다.
         singleInstance: !background,
         onCreate: (db, _) async {
           await db.execute('''
 CREATE TABLE meds(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, dose INTEGER NOT NULL,
-  unit TEXT NOT NULL, meal TEXT NOT NULL, stock INTEGER NOT NULL, ended_on TEXT, gap INTEGER NOT NULL DEFAULT 0)''');
+  unit TEXT NOT NULL, meal TEXT NOT NULL, stock INTEGER NOT NULL, ended_on TEXT, gap INTEGER NOT NULL DEFAULT 0,
+  place TEXT NOT NULL DEFAULT '')''');
           await db.execute('''
 CREATE TABLE schedules(
   med_id INTEGER NOT NULL, from_day TEXT NOT NULL, slots TEXT NOT NULL,
@@ -52,6 +53,10 @@ CREATE TABLE snoozes(
             // 비상약: 다시 먹기까지 간격과, 먹은 기록.
             await db.execute('ALTER TABLE meds ADD COLUMN gap INTEGER NOT NULL DEFAULT 0');
             await db.execute(_rescueTable);
+          }
+          if (from < 5) {
+            // 처방받은 곳(선택). 전에 담은 약은 비어 있다.
+            await db.execute("ALTER TABLE meds ADD COLUMN place TEXT NOT NULL DEFAULT ''");
           }
         },
       ),
@@ -98,6 +103,7 @@ CREATE TABLE rescue_logs(
           stock: r['stock'] as int,
           endedOn: r['ended_on'] as String?,
           gap: r['gap'] as int,
+          place: r['place'] as String,
           schedules: schedules[r['id']] ?? const [],
         ),
     ];
@@ -215,6 +221,7 @@ CREATE TABLE rescue_logs(
   Future<(int, List<(String, Slot)>)> saveDailyMed({
     int? id,
     MedKind kind = MedKind.daily,
+    String place = '',
     required String name,
     required int dose,
     required String unit,
@@ -231,6 +238,7 @@ CREATE TABLE rescue_logs(
       'dose': dose,
       'unit': unit,
       'meal': meal,
+      'place': place,
       'stock': ?stock,
       // 지난 약을 다시 먹는다.
       if (revive) 'ended_on': null,
@@ -289,9 +297,18 @@ CREATE TABLE rescue_logs(
     required String unit,
     required int stock,
     required int gap,
+    String place = '',
     bool revive = false,
   }) async {
-    final row = {'name': name, 'dose': dose, 'unit': unit, 'stock': stock, 'gap': gap, if (revive) 'ended_on': null};
+    final row = {
+      'name': name,
+      'dose': dose,
+      'unit': unit,
+      'stock': stock,
+      'gap': gap,
+      'place': place,
+      if (revive) 'ended_on': null,
+    };
     if (id == null) {
       await _db.insert('meds', {...row, 'kind': MedKind.asNeeded.name, 'meal': ''});
     } else {
@@ -312,6 +329,7 @@ CREATE TABLE rescue_logs(
     required String meal,
     required int stock,
     required int gap,
+    String place = '',
     required List<Schedule> schedules,
   }) => _db.transaction((t) async {
     await t.update('meds', {'ended_on': day, 'stock': 0}, where: 'id = ?', whereArgs: [oldId]);
@@ -323,6 +341,7 @@ CREATE TABLE rescue_logs(
       'meal': meal,
       'stock': stock,
       'gap': gap,
+      'place': place,
     });
     for (final s in schedules) {
       await t.insert('schedules', {

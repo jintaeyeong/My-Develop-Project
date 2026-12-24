@@ -158,6 +158,7 @@ class Store extends ChangeNotifier {
   Future<Undo?> saveMed(
     Med? old, {
     MedKind kind = MedKind.daily,
+    String place = '',
     required String name,
     required int dose,
     required String unit,
@@ -172,6 +173,7 @@ class Store extends ChangeNotifier {
     final (id, filled) = await _repo.saveDailyMed(
       id: old?.id,
       kind: kind,
+      place: place,
       name: name,
       dose: dose,
       unit: unit,
@@ -198,8 +200,9 @@ class Store extends ChangeNotifier {
     required String unit,
     required int stock,
     required int gap,
+    String place = '',
   }) async {
-    await _repo.saveRescueMed(id: old?.id, name: name, dose: dose, unit: unit, stock: stock, gap: gap);
+    await _repo.saveRescueMed(id: old?.id, name: name, dose: dose, unit: unit, stock: stock, gap: gap, place: place);
     await refresh();
   }
 
@@ -266,13 +269,24 @@ class Store extends ChangeNotifier {
     required List<Slot> slots,
     required List<int> days,
     required int gap,
+    String place = '',
   }) async {
     if (old.rescue) {
-      await _repo.saveRescueMed(id: old.id, name: name, dose: dose, unit: unit, stock: stock, gap: gap, revive: true);
+      await _repo.saveRescueMed(
+        id: old.id,
+        name: name,
+        dose: dose,
+        unit: unit,
+        stock: stock,
+        gap: gap,
+        place: place,
+        revive: true,
+      );
     } else {
       await _repo.saveDailyMed(
         id: old.id,
         kind: kind,
+        place: place,
         name: name,
         dose: dose,
         unit: unit,
@@ -300,6 +314,7 @@ class Store extends ChangeNotifier {
     List<int> days = everyDay,
     String? start,
     int gap = 0,
+    String place = '',
   }) async {
     final rescue = kind == MedKind.asNeeded;
     // 지난 날부터 시작하게 하면 기록 없는 날이 놓침으로 생기므로, 빨라도 오늘부터다.
@@ -314,6 +329,7 @@ class Store extends ChangeNotifier {
       meal: rescue ? '' : meal,
       stock: stock,
       gap: rescue ? gap : 0,
+      place: place,
       schedules: rescue ? const [] : [Schedule(from, slots, days: days)],
     );
     await refresh();
