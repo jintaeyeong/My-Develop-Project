@@ -694,7 +694,7 @@ void main() {
       await tester.tap(find.text('저장'));
       await tester.pumpAndSettle();
       expect(store.data.doses('2026-12-21').single.log!.time, '21:40');
-      expect(find.text('21:40 복용 · 1정'), findsOneWidget);
+      expect(find.text('저녁 · 21:40 복용 · 1정'), findsOneWidget);
     });
 
     testWidgets('비상약: 줄의 [시간 수정]과, 시트에서 먹은 시간을 바꾸면 간격도 다시 본다', (tester) async {
@@ -1120,6 +1120,52 @@ void main() {
       );
     });
   }
+
+  testWidgets('기록의 그날 줄에는 먹는 때가 보여서 하루 두 번 먹는 약의 두 줄을 구분할 수 있다', (tester) async {
+    final store = await start(tester, names: []);
+    await store.saveMed(
+      null,
+      name: '혈압약',
+      dose: 10,
+      unit: '정',
+      meal: '식후',
+      stock: 300,
+      slots: [Slot.morning, Slot.evening],
+      start: '2026-12-15',
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('기록'));
+    await tap(find.text('21')); // 지난 날: 둘 다 안 먹음(놓침)
+    await tester.scrollUntilVisible(find.text('저녁 · 1정 · 식후'), 150, scrollable: find.byType(Scrollable).first);
+    expect(find.text('아침 · 1정 · 식후'), findsOneWidget);
+    expect(find.textContaining('하루 2번'), findsNothing);
+
+    // 저녁 줄을 먹음으로, 아침 줄을 건너뜀으로.
+    final evening = tester.getCenter(find.text('저녁 · 1정 · 식후')).dy;
+    final buttons = find.bySemanticsLabel('혈압약 복용');
+    await tap(tester.getCenter(buttons.first).dy > evening - 60 ? buttons.first : buttons.last);
+    await tester.tap(find.text('저장'));
+    await tester.pumpAndSettle();
+    expect(store.data.doses('2026-12-21').map((d) => (d.slot, d.taken)), [(Slot.morning, false), (Slot.evening, true)]);
+    expect(find.text('저녁 · 18:00 복용 · 1정'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await tap(find.bySemanticsLabel('혈압약 건너뛰기'));
+    expect(find.text('아침 · 1정 · 식후 · 건너뜀'), findsOneWidget);
+
+    // 오늘 화면은 시간대 제목 아래에 있으니 전처럼 하루 몇 번인지 보여 준다.
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await tap(find.text('오늘'));
+    expect(find.text('하루 2번 · 1정 · 식후'), findsNWidgets(2));
+  });
 
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {

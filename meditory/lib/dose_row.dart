@@ -17,9 +17,13 @@ Future<void> editTakenTime(BuildContext context, Store store, String day, Dose d
 
 /// 약 줄 하나. 오늘 화면과 기록 화면이 같이 쓴다.
 class DoseRow extends StatelessWidget {
-  const DoseRow(this.day, this.dose, {super.key});
+  const DoseRow(this.day, this.dose, {super.key, this.showSlot = false});
   final String day;
   final Dose dose;
+
+  /// 먹는 때(아침, 저녁)를 줄에 적을지. 시간대 제목 없이 한 줄씩 늘어놓는 기록 화면에서 쓴다.
+  /// 하루 두 번 먹는 약의 두 줄을 구분할 수 있게 한다.
+  final bool showSlot;
 
   Future<void> _take(BuildContext context, Store store) async {
     final toast = toaster(context), nav = Navigator.of(context);
@@ -70,9 +74,10 @@ class DoseRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context), s = Sz.of(context);
     final m = dose.med, log = dose.log;
+    final lead = showSlot ? dose.slot.label : m.perDayText;
     final desc = dose.taken
-        ? '${log!.time} 복용 · ${doseLabel(log.dose, log.unit)}'
-        : '${m.perDayText} · ${m.doseText} · ${m.meal}${log == null ? '' : ' · 건너뜀'}';
+        ? '${showSlot ? '$lead · ' : ''}${log!.time} 복용 · ${doseLabel(log.dose, log.unit)}'
+        : '$lead · ${m.doseText} · ${m.meal}${log == null ? '' : ' · 건너뜀'}';
 
     // 버튼이 둘인 줄(복용 전, 복용함)은 글씨가 크거나 화면이 좁으면 버튼을 아랫줄로 내린다.
     final stacked = (log == null || log.taken) && (Sz.stacked(context) || MediaQuery.sizeOf(context).width < 350);

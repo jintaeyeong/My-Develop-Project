@@ -305,7 +305,7 @@ class _HistoryPageState extends State<HistoryPage> {
             desc: '${d.slot.label} ${data.slotText(d.slot)} · ${d.med.doseText}',
           )
         else
-          DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
+          DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot)), showSlot: true),
       if (rescues.isNotEmpty) ...[
         const SectionTitle('비상약'),
         for (final r in rescues) RescueRow(r, key: ValueKey(('rescue', r.id))),
