@@ -274,6 +274,15 @@ class Supply {
 
   /// [maxDays] 넘게 남았다.
   final bool enough;
+
+  /// 지금 남은 양으로 [day]의 [slot]에 먹을 것이 있는지. 언제까지 문구와 같은 계산이라 서로 어긋나지 않는다.
+  bool covers(String day, Slot slot) {
+    if (enough) return true;
+    if (lastDay == null) return false;
+    final c = day.compareTo(lastDay!);
+    return c < 0 || (c == 0 && (lastSlot == null || slot.index <= lastSlot!.index));
+  }
+
   static const maxDays = 730;
 
   /// 닷새 안에 떨어진다(달력 날짜로 센다).

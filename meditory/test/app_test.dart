@@ -2947,6 +2947,53 @@ void main() {
     expect(scroll.offset, 0);
   });
 
+  for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+    testWidgets('앞날 목록: 남은 양으로 그때 먹을 것이 없으면 "이때는 약이 모자라요", 채우면 사라진다 (크게 보기 $big, 폭 $width)', (tester) async {
+      final store = await start(tester, names: [], big: big, width: width);
+      // 3정, 하루 2번: 내일(23일) 아침까지 있다.
+      await store.saveMed(
+        null,
+        name: '혈압약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 30,
+        slots: [Slot.morning, Slot.evening],
+      );
+      await store.saveMed(null, name: '비타민D', dose: 10, unit: '정', meal: '식후', stock: 300, slots: [Slot.morning]);
+      await tester.pumpAndSettle();
+      const note = '이때는 약이 모자라요';
+      expect(find.text(note), findsNothing); // 오늘 화면에는 없다
+
+      // 오늘 화면의 앞날: 23일은 저녁만, 24일은 아침과 저녁 모두.
+      await tester.tap(find.text('23'));
+      await tester.pumpAndSettle();
+      expect(find.text(note), findsOneWidget);
+      final p = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(note), matching: find.byType(RichText)),
+      );
+      expect((p.didExceedMaxLines, p.maxLines), (false, null));
+      // 저녁 줄에 붙는다(아침의 두 줄보다 아래).
+      expect(tester.getTopLeft(find.text(note)).dy, greaterThan(tester.getTopLeft(find.text('비타민D')).dy));
+      await tester.tap(find.text('24'));
+      await tester.pumpAndSettle();
+      expect(find.text(note), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+
+      // 기록 달력의 앞날도 같다.
+      await tester.tap(find.text('기록'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel(RegExp('^12월 23일')).first);
+      await tester.pumpAndSettle();
+      expect(find.text(note), findsOneWidget);
+
+      // 채우면 바로 사라진다.
+      await store.refill(store.data.meds.first, 600);
+      await tester.pumpAndSettle();
+      expect(find.text(note), findsNothing);
+    });
+  }
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);

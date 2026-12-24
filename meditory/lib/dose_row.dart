@@ -183,9 +183,12 @@ class DoseRow extends StatelessWidget {
 
 /// 아직 오지 않은 날에 먹을 약 한 줄. 보기만 하고 기록하는 버튼이 없다.
 class PlannedRow extends StatelessWidget {
-  const PlannedRow(this.dose, {super.key, required this.desc});
+  const PlannedRow(this.dose, {super.key, required this.desc, this.short = false});
   final Dose dose;
   final String desc;
+
+  /// 지금 남은 양으로는 이때 먹을 것이 없다. 색만이 아니라 글자로 알린다.
+  final bool short;
 
   @override
   Widget build(BuildContext context) {
@@ -202,7 +205,18 @@ class PlannedRow extends StatelessWidget {
                 PillBadge(supplement: dose.med.supplement),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: TakenInfo(name: dose.med.name, desc: desc),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TakenInfo(name: dose.med.name, desc: desc),
+                      if (short)
+                        Text(
+                          '이때는 약이 모자라요',
+                          style: ts(s.desc, color: C.orange, weight: FontWeight.w500),
+                        ),
+                    ],
+                  ),
                 ),
               ],
             ),

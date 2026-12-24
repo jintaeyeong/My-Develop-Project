@@ -180,6 +180,19 @@ void main() {
     });
   });
 
+  test('앞날의 그때 먹을 것이 있는지는 언제까지 문구와 같은 계산이다', () {
+    // 3정, 하루 2번: 오늘 아침·저녁, 내일 아침까지.
+    final s = med(1, [Slot.morning, Slot.evening], stock: 3).supply(today);
+    expect(s.text, '12월 23일 아침까지 먹을 수 있어요');
+    expect((s.covers(today, Slot.evening), s.covers('2026-12-23', Slot.morning)), (true, true));
+    expect((s.covers('2026-12-23', Slot.evening), s.covers('2026-12-24', Slot.morning)), (false, false));
+    // 딱 떨어지면 그날은 끝까지, 다음 날부터 모자라다.
+    final even = med(1, [Slot.morning, Slot.evening], stock: 4).supply(today);
+    expect((even.covers('2026-12-23', Slot.evening), even.covers('2026-12-24', Slot.morning)), (true, false));
+    expect(med(1, [Slot.morning], stock: 0).supply(today).covers(today, Slot.morning), isFalse);
+    expect(med(1, [Slot.morning], stock: 999).supply(today).covers('2028-01-01', Slot.morning), isTrue);
+  });
+
   group('먹는 요일 (월·수·금 약)', () {
     // 12월: 21 월, 22 화(today), 23 수, 25 금, 28 월
     final m = med(1, [Slot.morning], days: mwf);

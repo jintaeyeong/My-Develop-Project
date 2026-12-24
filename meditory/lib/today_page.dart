@@ -134,6 +134,7 @@ class TodayPage extends StatelessWidget {
                 d,
                 key: ValueKey(('planned', day, d.med.id, d.slot)),
                 desc: '${d.med.supplement ? '영양제 · ' : ''}${d.med.perDayText} · ${d.med.doseText} · ${d.med.meal}',
+                short: !data.supply(d.med, today).covers(day, d.slot),
               )
             else
               DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
