@@ -1866,15 +1866,75 @@ void main() {
     });
   }
 
-  testWidgets('약 추가 화면: 2정에 하루 1번이면 내일까지 2일분, 시작이 내일이면 그날부터', (tester) async {
-    await start(tester, names: []);
-    await tester.tap(find.text('+ 첫 약 담기'));
+  for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+    testWidgets('약 추가 화면: 하루에 먹는 양과 언제까지인지, 칸을 바꾸면 바로 다시 계산한다 (크게 보기 $big, 폭 $width)', (tester) async {
+      await start(tester, names: [], big: big, width: width);
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      void shows(String perDay, String until) {
+        expect(find.text('하루 $perDay씩 ·'), findsOneWidget);
+        expect(find.text(until), findsOneWidget);
+        expect(find.textContaining('남았어요'), findsNothing);
+      }
+
+      await tap(find.text('+ 첫 약 담기'));
+      await tester.enterText(find.byType(TextField).first, '감기약');
+      await tap(find.text('아침'));
+      expect(find.textContaining('먹을 수 있어요'), findsNothing); // 남은 양을 적기 전
+      await typeStock(tester, '2');
+      shows('1정', '12월 23일까지 먹을 수 있어요 (2일분)');
+      // 먹는 때: 하루 2번이 되면 하루 2정, 오늘 하루치.
+      await tap(find.text('저녁'));
+      shows('2정', '12월 22일까지 먹을 수 있어요 (1일분)');
+      // 남은 양.
+      await typeStock(tester, '3');
+      shows('2정', '12월 23일 아침까지 먹을 수 있어요');
+      // 먹는 양: 반 알씩 하루 2번 = 하루 1정, 3정이면 3일분.
+      await tap(find.bySemanticsLabel('줄이기'));
+      shows('1정', '12월 24일까지 먹을 수 있어요 (3일분)');
+      await tap(find.text('저녁'));
+      shows('반 알', '12월 27일까지 먹을 수 있어요 (6일분)');
+      // 요일: 일요일을 빼면 먹는 날은 그대로 6일, 끝나는 날이 하루 밀린다.
+      await unfold(tester);
+      await tap(find.bySemanticsLabel('일요일'));
+      shows('반 알', '12월 28일까지 먹을 수 있어요 (6일분)');
+      await tap(find.bySemanticsLabel('일요일'));
+      // mL: 7.5 mL씩 하루 2번 = 하루 15mL.
+      await tap(find.text('저녁'));
+      await tap(find.text('기타'));
+      await tap(find.text('mL'));
+      await tester.enterText(find.byType(TextField).at(1), '7.5');
+      await tester.pump();
+      await typeStock(tester, '30');
+      shows('15mL', '12월 23일까지 먹을 수 있어요 (2일분)');
+    });
+  }
+
+  testWidgets('약 추가 화면: 시작하는 날이 내일이면 그날부터 센다', (tester) async {
+    final store = await start(tester, names: []);
+    await store.saveMed(
+      null,
+      name: '감기약',
+      dose: 10,
+      unit: '정',
+      meal: '식후',
+      stock: 20,
+      slots: [Slot.morning],
+      start: '2026-12-23',
+    );
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, '감기약');
-    await tester.tap(find.text('아침'));
-    await typeStock(tester, '2');
-    expect(find.text('12월 23일까지 먹을 수 있어요 (2일분)'), findsOneWidget);
-    expect(find.textContaining('남았어요'), findsNothing);
+    await tester.tap(find.text('내 약'));
+    await tester.pumpAndSettle();
+    expect(find.text('12월 23일부터 · 12월 24일까지 먹을 수 있어요 (2일분)'), findsOneWidget);
+    await tester.tap(find.text('감기약'));
+    await tester.pumpAndSettle();
+    expect(find.text('하루 1정씩 ·'), findsOneWidget);
+    expect(find.text('12월 24일까지 먹을 수 있어요 (2일분)'), findsOneWidget);
   });
 
   group('설정의 약 시간 알림', () {

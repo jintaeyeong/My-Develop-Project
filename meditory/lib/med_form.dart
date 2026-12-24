@@ -661,12 +661,24 @@ class _MedFormState extends State<MedForm> {
                         if (supply != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              supply.text,
-                              style: ts(
-                                s.big ? 17 : 14,
-                                color: supply.low ? C.orange : C.chestnut,
-                                weight: FontWeight.w500,
+                            // 하루에 먹는 양(한 번 양 × 하루 횟수)과 그 양으로 언제까지인지. 좁으면 두 줄.
+                            child: MergeSemantics(
+                              child: Wrap(
+                                spacing: 5,
+                                children: [
+                                  for (final part in [
+                                    '하루 ${doseLabel(_dose * _slotList.length, _unit)}씩 ·',
+                                    supply.text,
+                                  ])
+                                    Text(
+                                      part,
+                                      style: ts(
+                                        s.big ? 17 : 14,
+                                        color: supply.low ? C.orange : C.chestnut,
+                                        weight: FontWeight.w500,
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                           ),
