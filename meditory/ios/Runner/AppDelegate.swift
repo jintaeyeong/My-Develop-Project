@@ -18,5 +18,25 @@ import flutter_local_notifications
       GeneratedPluginRegistrant.register(with: registry)
     }
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+
+    let privacy = FlutterMethodChannel(
+      name: "meditory/privacy",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    privacy.setMethodCallHandler { call, result in
+      switch call.method {
+      case "uptime":
+        // 폰을 켠 뒤 흐른 시간(잠든 시간 포함). 폰 시계를 바꿔도 달라지지 않는다.
+        result(Int(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000))
+      case "setPrivate":
+        // 앱 잠금이 켜져 있으면 앱 전환 화면의 미리보기를 가린다(SceneDelegate).
+        AppDelegate.hidesInSwitcher = call.arguments as? Bool ?? false
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
+
+  static var hidesInSwitcher = false
 }

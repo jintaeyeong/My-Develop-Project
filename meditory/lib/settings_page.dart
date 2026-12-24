@@ -27,6 +27,26 @@ class SettingsPage extends StatelessWidget {
     if (context.mounted) showToast(context, '처음 상태로 되돌렸어요');
   }
 
+  Future<void> _setAppLock(BuildContext context, bool on) async {
+    final store = StoreScope.of(context), toast = toaster(context);
+    switch (await store.setAppLock(on)) {
+      case LockChange.done:
+        // 알림에 보이는 약 이름은 다른 설정이 맡는다는 것도 알려 준다(자동으로 켜지는 않는다).
+        toast(on ? '앱 잠금을 켰어요. 알림의 약 이름은 "잠금 화면에 약 이름 숨기기"로 가릴 수 있어요' : '앱 잠금을 껐어요', null);
+      case LockChange.cancelled:
+        break; // 스위치는 원래대로
+      case LockChange.noDeviceLock:
+        if (!context.mounted) return;
+        await askBefore(
+          context,
+          title: '폰에 화면 잠금이 없어요',
+          message: '폰 설정에서 화면 잠금(비밀번호, 패턴, 지문 등)을 먼저 만들어 주세요.\n그다음에 앱 잠금을 켤 수 있어요.',
+          yes: '',
+          keep: '알겠어요',
+        );
+    }
+  }
+
   Future<void> _openPrivacy(BuildContext context) async {
     final toast = toaster(context);
     if (!await openOutside(Uri.parse(privacy))) toast('인터넷 브라우저를 열 수 없어요', null);
@@ -157,6 +177,11 @@ class SettingsPage extends StatelessWidget {
               toggle('잠금 화면에 약 이름 숨기기', '"약 드실 시간이에요"만 보여요', data.hideNames, store.setHideNames),
             ],
           ),
+        ),
+        label('잠금'),
+        SoftCard(
+          padding: pad,
+          child: toggle('앱 잠금', '앱을 열 때 지문, 얼굴, 폰 비밀번호로 확인해요', data.appLock, (on) => _setAppLock(context, on)),
         ),
         label('데이터'),
         SoftCard(

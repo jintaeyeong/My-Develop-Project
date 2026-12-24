@@ -2,7 +2,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meditory/alarms.dart';
 import 'package:meditory/app.dart';
+import 'package:meditory/lock.dart';
 import 'package:meditory/links.dart';
 import 'package:meditory/model.dart';
 import 'package:meditory/settings_page.dart';
@@ -30,6 +32,8 @@ void main() {
     double width = 360,
     double height = 760,
     DateTime Function()? clock,
+    FakeLock? lock,
+    bool appLock = false,
   }) async {
     tester.view
       ..physicalSize = Size(width * 3, height * 3)
@@ -41,12 +45,15 @@ void main() {
       await memoryRepo(),
       FakeAlarms()..exact = exact,
       clock: clock ?? () => at(today, '09:12'),
+      locker: lock ?? const NoLock(),
     );
     await store.setBig(big);
     if (onboarded) await store.finishOnboarding();
     for (final n in names) {
       await store.saveMed(null, name: n, dose: 10, unit: '정', meal: '식후', stock: 300, slots: [Slot.morning]);
     }
+    // 잠금은 약을 다 담은 뒤에 켠다(켠 화면에서는 잠기지 않는다).
+    if (appLock) await store.setAppLock(true);
     await tester.pumpWidget(MeditoryApp(store: store));
     await tester.pumpAndSettle();
     return store;
@@ -1025,8 +1032,16 @@ void main() {
       await tester.pumpAndSettle();
       expect((selected(tester, '12월 21일'), selected(tester, '12월 22일')), (true, false));
       // 앱을 잠깐 나갔다 와도 그대로.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
       await tester.pumpAndSettle();
       expect(selected(tester, '12월 21일'), isTrue);
 
@@ -1167,6 +1182,205 @@ void main() {
     expect(find.text('하루 2번 · 1정 · 식후'), findsNWidgets(2));
   });
 
+  group('앱 잠금', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> leave(WidgetTester tester, FakeLock lock, Duration away) async {
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      lock.up += away;
+      for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+    }
+
+    /// 잠금을 켜 둔 채 앱을 새로 연다.
+    Future<Store> reopen(WidgetTester tester, FakeLock lock, {AlarmTarget? launch}) async {
+      final repo = await memoryRepo();
+      final first = await Store.open(repo, FakeAlarms(), clock: () => at(today, '09:12'), locker: lock);
+      await first.finishOnboarding();
+      await first.saveMed(null, name: '비타민D', dose: 10, unit: '정', meal: '식후', stock: 300, slots: [Slot.morning]);
+      await first.setAppLock(true);
+      lock
+        ..pass = false
+        ..asked = 0;
+      final store = await Store.open(repo, FakeAlarms(), clock: () => at(today, '09:12'), locker: lock);
+      await tester.pumpWidget(MeditoryApp(store: store, launch: launch));
+      await tester.pumpAndSettle();
+      return store;
+    }
+
+    const locked = '메디토리가 잠겨 있어요';
+    Finder appLockSwitch() => find.descendant(
+      of: find.ancestor(of: find.text('앱 잠금'), matching: find.byType(MergeSemantics)),
+      matching: find.byType(Switch),
+    );
+
+    for (final big in [false, true]) {
+      testWidgets('설정에서 켜고 끈다: 폰 잠금 확인을 거치고, 취소하면 그대로다 (크게 보기 $big)', (tester) async {
+        final lock = FakeLock();
+        final store = await start(tester, names: ['비타민D'], big: big, width: big ? 320 : 360, lock: lock);
+        expect(lock.private, isFalse);
+        await tester.tap(find.text('설정'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text('앱 잠금'), 150, scrollable: find.byType(Scrollable).first);
+        await tester.pumpAndSettle();
+        bool on() => tester.widget<Switch>(appLockSwitch()).value;
+        expect(on(), isFalse); // 처음엔 꺼짐
+
+        // 폰에 화면 잠금이 없으면 켜지지 않고 안내한다.
+        lock.hasDeviceLock = false;
+        await tap(tester, find.text('앱 잠금'));
+        expect(find.text('폰에 화면 잠금이 없어요'), findsOneWidget);
+        expect((on(), lock.asked), (false, 0));
+        await tester.tap(find.text('알겠어요'));
+        await tester.pumpAndSettle();
+
+        // 취소하면 스위치는 원래대로.
+        lock
+          ..hasDeviceLock = true
+          ..pass = false;
+        await tap(tester, find.text('앱 잠금'));
+        expect((on(), store.data.appLock, lock.asked), (false, false, 1));
+
+        // 확인되면 켜지고, 약 이름 숨기기 설정도 알려 준다(자동으로 켜지는 않는다).
+        lock.pass = true;
+        await tap(tester, find.text('앱 잠금'));
+        expect((on(), store.data.appLock, lock.private, store.data.hideNames), (true, true, true, false));
+        expect(find.textContaining('앱 잠금을 켰어요'), findsOneWidget);
+        expect(find.text(locked), findsNothing); // 켠 직후에는 잠기지 않는다
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+
+        // 끌 때도 확인을 거친다.
+        lock.pass = false;
+        await tap(tester, find.text('앱 잠금'));
+        expect((on(), store.data.appLock), (true, true));
+        lock.pass = true;
+        await tap(tester, find.text('앱 잠금'));
+        expect((on(), store.data.appLock, lock.private), (false, false, false));
+        expect(lock.reasons.toSet(), {'앱 잠금을 켜려면 확인해 주세요', '앱 잠금을 끄려면 확인해 주세요'});
+      });
+    }
+
+    testWidgets('앱을 열면 잠금 화면이 먼저 나오고 약은 보이지 않는다. 취소하면 버튼으로 다시 시도한다', (tester) async {
+      final lock = FakeLock();
+      await reopen(tester, lock);
+      expect(find.text(locked), findsOneWidget);
+      expect(lock.asked, 1); // 확인 창이 자동으로 한 번
+      for (final hidden in ['비타민D', '오늘 0 / 1번 먹었어요', '복용', '오늘']) {
+        expect(find.text(hidden), findsNothing);
+      }
+      await tester.tap(find.text('잠금 풀기'));
+      await tester.pumpAndSettle();
+      expect((find.text(locked).evaluate().length, lock.asked), (1, 2));
+
+      lock.pass = true;
+      await tester.tap(find.text('잠금 풀기'));
+      await tester.pumpAndSettle();
+      expect(find.text(locked), findsNothing);
+      expect(find.text('비타민D'), findsOneWidget);
+    });
+
+    testWidgets('1분 안에 돌아오면 묻지 않고, 넘으면 다시 잠근다. 적던 글과 열어 둔 창은 그대로다', (tester) async {
+      final lock = FakeLock();
+      final store = await start(tester, names: ['비타민D'], lock: lock, appLock: true);
+      expect(find.text(locked), findsNothing); // 켠 화면에서는 안 잠김
+      await tester.tap(find.bySemanticsLabel('약 추가'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '적던 약 이름');
+      await tester.pumpAndSettle();
+      final asked = lock.asked;
+
+      await leave(tester, lock, const Duration(seconds: 59));
+      expect((find.text(locked).evaluate().length, lock.asked), (0, asked));
+      expect(find.text('적던 약 이름'), findsOneWidget);
+
+      lock.pass = false;
+      await leave(tester, lock, lockAfter);
+      expect(find.text(locked), findsOneWidget);
+      expect(lock.asked, asked + 1);
+      // 잠긴 동안에는 아래 화면이 비치지 않는다.
+      expect((find.text('적던 약 이름').evaluate().length, find.text('약 추가').evaluate().length), (0, 0));
+
+      lock.pass = true;
+      await tester.tap(find.text('잠금 풀기'));
+      await tester.pumpAndSettle();
+      expect(find.text('적던 약 이름'), findsOneWidget);
+      expect(store.data.meds, hasLength(1));
+
+      // 열어 둔 확인 창도 잠긴 동안 안 보이고, 풀면 그대로 있다.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('복용'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('먹었어요'));
+      await tester.pumpAndSettle();
+      expect(find.text('먹은 기록을 지울까요?'), findsOneWidget);
+      lock.pass = false;
+      await leave(tester, lock, const Duration(minutes: 5));
+      expect((find.text(locked).evaluate().length, find.text('먹은 기록을 지울까요?').evaluate().length), (1, 0));
+      lock.pass = true;
+      await tester.tap(find.text('잠금 풀기'));
+      await tester.pumpAndSettle();
+      expect(find.text('먹은 기록을 지울까요?'), findsOneWidget);
+    });
+
+    testWidgets('폰 시계와 상관없이 잰다: 흐른 시간이 거꾸로 가면 잠근다', (tester) async {
+      final lock = FakeLock();
+      await start(tester, names: ['비타민D'], lock: lock, appLock: true);
+      lock.pass = false;
+      await leave(tester, lock, const Duration(seconds: -5));
+      expect(find.text(locked), findsOneWidget);
+    });
+
+    testWidgets('알림을 눌러 들어와도 풀기 전에는 약 화면이 안 보이고, 푼 뒤에는 그 화면으로 간다', (tester) async {
+      final lock = FakeLock();
+      await reopen(tester, lock, launch: (day: today, slot: Slot.morning));
+      expect(find.text(locked), findsOneWidget);
+      expect((find.text('아침 약 드실 시간이에요').evaluate().length, find.text('비타민D').evaluate().length), (0, 0));
+      lock.pass = true;
+      await tester.tap(find.text('잠금 풀기'));
+      await tester.pumpAndSettle();
+      expect(find.text('아침 약 드실 시간이에요'), findsOneWidget);
+      expect(find.text('모두 먹었어요'), findsOneWidget);
+    });
+
+    testWidgets('켠 뒤 폰의 화면 잠금을 없애면 앱 잠금을 끄고 알린다. 기록은 그대로다', (tester) async {
+      final lock = FakeLock();
+      final store = await start(tester, names: ['비타민D'], lock: lock, appLock: true);
+      lock.hasDeviceLock = false;
+      await leave(tester, lock, const Duration(minutes: 10));
+      expect(find.text(locked), findsNothing);
+      expect(find.textContaining('폰에 화면 잠금이 없어서 앱 잠금을 껐어요'), findsOneWidget);
+      expect((store.data.appLock, store.data.meds.single.name, lock.private), (false, '비타민D', false));
+    });
+
+    testWidgets('첫 온보딩 중에는 잠그지 않고, 처음 상태로 되돌리면 잠금도 꺼진다', (tester) async {
+      final lock = FakeLock();
+      final store = await start(tester, names: [], onboarded: false, lock: lock);
+      expect(find.text(locked), findsNothing);
+      expect(find.bySemanticsLabel('4장 중 1장'), findsOneWidget);
+      await store.finishOnboarding();
+      await store.setAppLock(true);
+      await store.reset();
+      await tester.pumpAndSettle();
+      expect((store.data.appLock, lock.private), (false, false));
+      await leave(tester, lock, const Duration(minutes: 10));
+      expect(find.text(locked), findsNothing);
+    });
+  });
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);
@@ -1177,10 +1391,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text('잠금 화면에 약 이름 숨기기'), 200, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
-      // 알림 줄은 하나, 스위치도 하나(크게 보기, 약 이름 숨기기와 합쳐 셋).
+      // 알림 줄은 하나, 스위치도 하나(크게 보기, 약 이름 숨기기, 앱 잠금과 합쳐 넷).
       expect(find.text('약 시간 알림'), findsOneWidget);
       expect(find.text('약 드실 시간에 알려 드려요'), findsOneWidget);
-      expect(find.byType(Switch), findsNWidgets(3));
+      expect(find.byType(Switch), findsNWidgets(4));
       return store;
     }
 
@@ -1210,6 +1424,8 @@ void main() {
     testWidgets('알림을 끄면 안내를 숨기고, 다시 켜면 보인다', (tester) async {
       final store = await open(tester, alarm: false, exact: false);
       shows([], not: [late, fix, off]);
+      await tester.ensureVisible(find.text('약 시간 알림'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('약 시간 알림'));
       await tester.pumpAndSettle();
       expect(store.data.alarm, isTrue);

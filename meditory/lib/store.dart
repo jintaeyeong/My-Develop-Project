@@ -3,20 +3,29 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'alarms.dart';
+import 'lock.dart';
 import 'model.dart';
 import 'repo.dart';
 
 typedef Undo = Future<void> Function();
 
+enum LockChange { done, cancelled, noDeviceLock }
+
 /// 화면이 보는 상태. 바꿀 때마다 저장하고, 다시 읽고, 알림을 맞춘다.
 class Store extends ChangeNotifier {
-  Store(this._repo, this.alarms, this.data, {DateTime Function()? clock}) : now = clock ?? DateTime.now;
+  Store(this._repo, this.alarms, this.data, {DateTime Function()? clock, this.locker = const NoLock()})
+    : now = clock ?? DateTime.now;
 
-  static Future<Store> open(Repo repo, Alarms alarms, {DateTime Function()? clock}) async =>
-      Store(repo, alarms, await repo.load(), clock: clock);
+  static Future<Store> open(
+    Repo repo,
+    Alarms alarms, {
+    DateTime Function()? clock,
+    Locker locker = const NoLock(),
+  }) async => Store(repo, alarms, await repo.load(), clock: clock, locker: locker);
 
   final Repo _repo;
   final Alarms alarms;
+  final Locker locker;
   final DateTime Function() now;
   AppData data;
   bool notificationsAllowed = true;
@@ -233,6 +242,21 @@ class Store extends ChangeNotifier {
 
   Future<void> setBig(bool on) => _flag('big', on);
   Future<void> setHideNames(bool on) => _flag('hideNames', on);
+
+  /// 앱 잠금을 켜거나 끈다. 켤 때도 끌 때도 폰의 잠금 확인을 한 번 거친다.
+  Future<LockChange> setAppLock(bool on) async {
+    if (on && !await locker.available()) return LockChange.noDeviceLock;
+    // 끌 때 폰의 화면 잠금이 이미 없으면 확인할 방법이 없으니 그냥 끈다.
+    final canAsk = on || await locker.available();
+    if (canAsk && !await locker.authenticate(on ? '앱 잠금을 켜려면 확인해 주세요' : '앱 잠금을 끄려면 확인해 주세요')) {
+      return LockChange.cancelled;
+    }
+    await _flag('appLock', on);
+    return LockChange.done;
+  }
+
+  /// 폰의 화면 잠금이 없어졌을 때 확인 없이 끈다. 기록은 그대로 둔다.
+  Future<void> dropAppLock() => _flag('appLock', false);
   Future<void> finishOnboarding() => _flag('onboarded', true);
 
   Future<void> setAlarm(bool on) async {

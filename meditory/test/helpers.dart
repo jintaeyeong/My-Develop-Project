@@ -1,4 +1,5 @@
 import 'package:meditory/alarms.dart';
+import 'package:meditory/lock.dart';
 import 'package:meditory/model.dart';
 import 'package:meditory/repo.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -77,4 +78,32 @@ class FakeAlarms implements Alarms {
 
   @override
   Future<void> sync(AppData data) async => synced.add(data);
+}
+
+/// 폰의 잠금을 흉내 낸다.
+class FakeLock implements Locker {
+  /// 폰에 화면 잠금이 있는지, 확인 창에서 통과하는지.
+  bool hasDeviceLock = true, pass = true;
+  int asked = 0;
+  final reasons = <String>[];
+  bool? private;
+
+  /// 폰을 켠 뒤 흐른 시간.
+  Duration up = const Duration(hours: 1);
+
+  @override
+  Future<bool> available() async => hasDeviceLock;
+
+  @override
+  Future<bool> authenticate(String reason) async {
+    asked++;
+    reasons.add(reason);
+    return pass;
+  }
+
+  @override
+  Future<void> setPrivate(bool on) async => private = on;
+
+  @override
+  Future<Duration?> uptime() async => up;
 }

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'alarm_page.dart';
 import 'alarms.dart';
 import 'history_page.dart';
+import 'lock.dart';
 import 'meds_page.dart';
 import 'onboarding.dart';
 import 'settings_page.dart';
@@ -33,6 +34,8 @@ class MeditoryApp extends StatelessWidget {
       locale: const Locale('ko'),
       supportedLocales: const [Locale('ko')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      // 앱 잠금은 화면 전체(팝업 포함) 위에 놓인다.
+      builder: (context, child) => LockGate(child: child!),
       home: Builder(
         builder: (context) =>
             StoreScope.of(context).data.needsOnboarding ? const Onboarding() : Home(taps: taps, launch: launch),

@@ -130,6 +130,7 @@ CREATE TABLE rescue_logs(
       askedExact: s['askedExact'] == '1',
       alarm: s['alarm'] != '0',
       hideNames: s['hideNames'] == '1',
+      appLock: s['appLock'] == '1',
     );
   });
 

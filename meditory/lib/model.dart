@@ -302,6 +302,7 @@ class AppData {
     this.askedExact = false,
     this.alarm = true,
     this.hideNames = false,
+    this.appLock = false,
   });
 
   /// 삭제한 약도 들어 있다(지난 기록 때문에).
@@ -313,6 +314,9 @@ class AppData {
   final List<RescueLog> rescues;
   final Map<Slot, TimeRange> times;
   final bool big, onboarded, askedExact, alarm, hideNames;
+
+  /// 앱을 열 때 폰의 잠금으로 확인할지.
+  final bool appLock;
 
   /// 처음 켠 사람에게만 온보딩을 보여 준다. 이미 약이나 기록이 있으면 건너뛴다.
   bool get needsOnboarding => !onboarded && meds.isEmpty && logs.isEmpty && rescues.isEmpty;

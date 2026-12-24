@@ -676,13 +676,14 @@ class _RenderOverlap extends RenderBox
       defaultHitTestChildren(result, position: position);
 }
 
-/// 확인 창. 진한 버튼은 언제나 "그대로 두기"다. 지우기를 골랐을 때만 true.
+/// 확인 창. 진한 버튼은 언제나 안전한 쪽([keep], 기본은 "그대로 두기")이다. 지우기를 골랐을 때만 true.
 Future<bool> askBefore(
   BuildContext context, {
   required String title,
   String? name,
   required String message,
   required String yes,
+  String keep = '그대로 두기',
 }) async {
   final s = Sz.of(context);
   final ok = await showDialog<bool>(
@@ -720,19 +721,18 @@ Future<bool> askBefore(
               style: ts(s.dialogText, color: C.sub, height: 1.5),
             ),
             const SizedBox(height: 10),
-            WideButton(
-              '그대로 두기',
-              height: s.big ? 44 : 42,
-              size: s.dialogButton,
-              onTap: () => Navigator.pop(context, false),
-            ),
-            TextTap(
-              yes,
-              color: C.red,
-              weight: bold,
-              size: s.dialogButton - 1,
-              onTap: () => Navigator.pop(context, true),
-            ),
+            WideButton(keep, height: s.big ? 44 : 42, size: s.dialogButton, onTap: () => Navigator.pop(context, false)),
+            // 알리기만 하는 창은 [yes]를 비워 버튼을 하나만 둔다.
+            if (yes.isEmpty)
+              const SizedBox(height: 10)
+            else
+              TextTap(
+                yes,
+                color: C.red,
+                weight: bold,
+                size: s.dialogButton - 1,
+                onTap: () => Navigator.pop(context, true),
+              ),
           ],
         ),
       ),
