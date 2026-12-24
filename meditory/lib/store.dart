@@ -149,7 +149,8 @@ class Store extends ChangeNotifier {
     if (!notificationsAllowed) await alarms.openSettings();
   }
 
-  /// 첫 약을 담은 뒤 딱 한 번 "제시간에 알림"을 권한다. 거절하면 설정 화면에만 남는다.
+  /// 첫 약을 담은 뒤 딱 한 번 제시간에 울리게 할지 묻는다. 알림을 껐거나 폰에서 거절했으면 묻지 않는다.
+  /// 거절하면 설정 화면에만 남는다.
   bool get shouldOfferExact => data.alarm && notificationsAllowed && !exactAllowed && !data.askedExact;
 
   Future<void> answerExactOffer({required bool accept}) async {

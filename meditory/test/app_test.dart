@@ -8,6 +8,7 @@ import 'package:meditory/model.dart';
 import 'package:meditory/settings_page.dart';
 import 'package:meditory/store.dart';
 import 'package:meditory/theme.dart';
+import 'package:meditory/widgets.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'helpers.dart';
@@ -143,6 +144,20 @@ void main() {
       expect(find.text('비타민D'), findsOneWidget);
     });
 
+    for (final (height, big, gap) in [(760.0, false, 40.0), (760.0, true, 40.0), (568.0, true, 24.0)]) {
+      testWidgets('점과 버튼 사이는 네 장 모두 $gap: 화면 높이 $height, 크게 보기 $big', (tester) async {
+        await start(tester, names: [], onboarded: false, big: big, width: height == 568 ? 320 : 360, height: height);
+        final seen = <double>[];
+        for (var page = 1; page <= 4; page++) {
+          final dots = tester.getRect(find.bySemanticsLabel('4장 중 $page장'));
+          expect(tester.getRect(find.byType(WideButton)).top - dots.bottom, gap);
+          seen.add(dots.top);
+          if (page < 4) await tap(tester, page == 3 ? '이 크기로 할게요' : '다음');
+        }
+        expect(seen.toSet(), hasLength(1)); // 네 장 모두 같은 자리
+      });
+    }
+
     // 작은 화면(320x568), 크게 보기, 폰 글씨 최대에서도 아래 버튼이 눌린다(가려지면 tap이 실패한다).
     for (final (big, scale) in [(false, 1.0), (true, 1.3), (true, 2.0)]) {
       testWidgets('작은 화면에서도 버튼이 안 가려진다: 크게 보기 $big, 폰 글씨 $scale배', (tester) async {
@@ -222,13 +237,94 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('설정'));
     await tester.pumpAndSettle();
-    expect(find.text('지금은 한 시간까지 늦을 수 있어요'), findsOneWidget);
+    expect(find.text('알림이 늦을 수 있어요'), findsOneWidget);
     alarms.onRequestExact = () => alarms.exact = true;
-    await tester.tap(find.text('켜기'));
+    await tester.tap(find.text('제시간에 울리게 하기'));
     await tester.pumpAndSettle();
     expect(alarms.exactAsked, 1);
-    expect(find.text('켜짐'), findsOneWidget);
-    expect(find.text('약 시간에 맞춰 울려요'), findsOneWidget);
+    expect(find.text('알림이 늦을 수 있어요'), findsNothing);
+    expect(find.text('제시간에 울리게 하기'), findsNothing);
+  });
+
+  group('설정의 약 시간 알림', () {
+    Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
+      final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);
+      (store.alarms as FakeAlarms).ok = allowed;
+      if (!alarm) await store.setAlarm(false);
+      await store.refresh();
+      await tester.tap(find.text('설정'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('잠금 화면에 약 이름 숨기기'), 200, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      // 알림 줄은 하나, 스위치도 하나(크게 보기, 약 이름 숨기기와 합쳐 셋).
+      expect(find.text('약 시간 알림'), findsOneWidget);
+      expect(find.text('약 드실 시간에 알려 드려요'), findsOneWidget);
+      expect(find.byType(Switch), findsNWidgets(3));
+      return store;
+    }
+
+    const late = '알림이 늦을 수 있어요', fix = '제시간에 울리게 하기', off = '폰 설정에서 알림이 꺼져 있어요';
+    void shows(List<String> texts, {List<String> not = const []}) {
+      for (final t in texts) {
+        expect(find.text(t), findsOneWidget);
+      }
+      for (final t in not) {
+        expect(find.text(t), findsNothing);
+      }
+    }
+
+    testWidgets('권한이 다 있으면 안내가 없다', (tester) async {
+      await open(tester);
+      shows([], not: [late, fix, off]);
+    });
+
+    testWidgets('알람 및 리마인더 권한이 없으면 늦을 수 있다고 알리고 폰 설정으로 보낸다', (tester) async {
+      final store = await open(tester, exact: false);
+      shows([late, fix], not: [off]);
+      await tester.tap(find.text(fix));
+      await tester.pumpAndSettle();
+      expect((store.alarms as FakeAlarms).exactAsked, 1);
+    });
+
+    testWidgets('알림을 끄면 안내를 숨기고, 다시 켜면 보인다', (tester) async {
+      final store = await open(tester, alarm: false, exact: false);
+      shows([], not: [late, fix, off]);
+      await tester.tap(find.text('약 시간 알림'));
+      await tester.pumpAndSettle();
+      expect(store.data.alarm, isTrue);
+      shows([late, fix], not: [off]);
+    });
+
+    testWidgets('폰의 알림 권한이 꺼져 있으면 그 안내만 보인다', (tester) async {
+      await open(tester, allowed: false, exact: false);
+      shows([off, '켜러 가기'], not: [late, fix]);
+    });
+  });
+
+  testWidgets('알림을 껐거나 폰에서 거절했으면 첫 약을 담아도 제시간 안내 창을 띄우지 않는다', (tester) async {
+    for (final denied in [true, false]) {
+      final store = await start(tester, names: [], exact: false);
+      final alarms = store.alarms as FakeAlarms;
+      if (denied) {
+        alarms.ok = false;
+      } else {
+        await store.setAlarm(false);
+      }
+      await store.refresh();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('+ 첫 약 담기'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '비타민D');
+      await tester.tap(find.text('아침'));
+      await tester.pump();
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(find.text('비타민D'), findsOneWidget);
+      expect(find.text('나중에 할게요'), findsNothing);
+      expect((store.data.askedExact, alarms.exactAsked), (false, 0));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    }
   });
 
   group('앱 정보', () {
@@ -384,7 +480,7 @@ void main() {
         await tester.drag(find.byType(ListView), const Offset(0, -900));
         await tester.pumpAndSettle();
       }
-      expect(find.text('켜기'), findsOneWidget); // 설정의 제시간에 알림 줄
+      expect(find.text('제시간에 울리게 하기'), findsOneWidget); // 설정의 알림 줄 아래 안내
       expect(store.data.doses(today).where((d) => d.taken), hasLength(1));
     });
   }

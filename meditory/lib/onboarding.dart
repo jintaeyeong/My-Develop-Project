@@ -49,6 +49,8 @@ class _OnboardingState extends State<Onboarding> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context), s = Sz.of(context);
     final small = MediaQuery.sizeOf(context).height < 620;
+    // 점과 버튼 사이. 화면이 작거나 폰 글씨가 아주 크면 글 자리를 위해 조금 줄인다.
+    final dotGap = small || MediaQuery.textScalerOf(context).scale(10) > 13 ? 24.0 : 40.0;
     final link = s.big ? 17.0 : 14.0;
     return PopScope(
       canPop: _page == 0,
@@ -138,7 +140,7 @@ class _OnboardingState extends State<Onboarding> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    SizedBox(height: dotGap),
                     WideButton(switch (_page) {
                       _sizePage => '이 크기로 할게요',
                       _lastPage => '알림 받기',

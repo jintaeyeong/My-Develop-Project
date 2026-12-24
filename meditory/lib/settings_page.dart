@@ -156,23 +156,12 @@ class SettingsPage extends StatelessWidget {
           padding: pad,
           child: Column(
             children: [
-              toggle('시간대 시작에 알림', '먹을 약이 남아 있을 때만 알려 드려요', data.alarm, store.setAlarm),
+              toggle('약 시간 알림', '약 드실 시간에 알려 드려요', data.alarm, store.setAlarm),
               if (data.alarm && !store.notificationsAllowed)
-                Container(
-                  margin: const EdgeInsets.symmetric(vertical: 6),
-                  padding: const EdgeInsets.only(left: 12),
-                  decoration: BoxDecoration(color: C.orangeSoft, borderRadius: BorderRadius.circular(12)),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text('폰 설정에서 알림이 꺼져 있어요', style: ts(s.big ? 16 : 13, color: C.orange)),
-                      ),
-                      TextTap('켜러 가기', color: C.chestnut, weight: bold, onTap: store.enableNotifications),
-                    ],
-                  ),
-                ),
-              const Divider(color: C.line, height: 13),
-              _ExactRow(store),
+                _Notice('폰 설정에서 알림이 꺼져 있어요', '켜러 가기', store.enableNotifications)
+              // 알림은 오지만 폰이 늦출 수 있는 상태. "알람 및 리마인더" 권한을 켜는 폰 설정으로 보낸다.
+              else if (data.alarm && !store.exactAllowed)
+                _Notice('알림이 늦을 수 있어요', '제시간에 울리게 하기', store.openExactSettings),
               const Divider(color: C.line, height: 13),
               toggle('잠금 화면에 약 이름 숨기기', '"약 드실 시간이에요"만 보여요', data.hideNames, store.setHideNames),
             ],
@@ -210,47 +199,32 @@ class SettingsPage extends StatelessWidget {
   }
 }
 
-/// "제시간에 알림": 폰의 "알람 및 리마인더" 권한 상태. 꺼져 있으면 폰 설정으로 보낸다.
-class _ExactRow extends StatelessWidget {
-  const _ExactRow(this.store);
-  final Store store;
+/// 알림 줄 아래의 안내와, 폰 설정으로 보내는 버튼. 글이 길면 버튼이 아랫줄로 내려간다.
+class _Notice extends StatelessWidget {
+  const _Notice(this.text, this.action, this.onTap);
+  final String text, action;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final s = Sz.of(context), on = store.exactAllowed;
-    final row = Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('제시간에 알림', style: ts(s.body, weight: FontWeight.w500)),
-              Text(on ? '약 시간에 맞춰 울려요' : '지금은 한 시간까지 늦을 수 있어요', style: ts(s.big ? 16 : 13, color: C.sub)),
-            ],
+    final s = Sz.of(context);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.only(left: 12),
+      decoration: BoxDecoration(color: C.orangeSoft, borderRadius: BorderRadius.circular(12)),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(text, style: ts(s.big ? 16 : 13, color: C.orange)),
           ),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          constraints: BoxConstraints(minHeight: s.buttonHeight),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-          decoration: BoxDecoration(color: on ? null : C.kernel, borderRadius: BorderRadius.circular(99)),
-          child: Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: Text(
-              on ? '켜짐' : '켜기',
-              style: ts(s.button, color: C.chestnut, weight: bold),
-            ),
-          ),
-        ),
-      ],
+          TextTap(action, color: C.chestnut, weight: bold, onTap: onTap),
+        ],
+      ),
     );
-    return on
-        ? ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: MergeSemantics(child: row),
-          )
-        : Tap(label: '제시간에 알림 꺼짐, 누르면 폰 설정에서 켜기', onTap: store.openExactSettings, child: row);
   }
 }
 
