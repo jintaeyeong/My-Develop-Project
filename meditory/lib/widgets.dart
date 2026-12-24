@@ -507,7 +507,7 @@ class Dot extends StatelessWidget {
 }
 
 /// 도토리 모자 머리가 있는 화면 틀. [card]는 머리 아래쪽에 걸쳐 놓인다.
-class CapPage extends StatelessWidget {
+class CapPage extends StatefulWidget {
   const CapPage({
     super.key,
     required this.title,
@@ -534,7 +534,29 @@ class CapPage extends StatelessWidget {
   final ScrollController? controller;
 
   @override
+  State<CapPage> createState() => _CapPageState();
+}
+
+class _CapPageState extends State<CapPage> {
+  /// 맨 위에서 더 당긴 거리. 그만큼 도토리 모자를 늘여, 위쪽에 크림색 바탕이 드러나지 않게 한다.
+  final _pulled = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _pulled.dispose();
+    super.dispose();
+  }
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+      _pulled.value = math.max(0, n.metrics.minScrollExtent - n.metrics.pixels);
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final CapPage(:title, :above, :below, :actions, :longestTitle, :card, :overlap, :children, :controller) = widget;
     final s = Sz.of(context);
     final top = MediaQuery.paddingOf(context).top;
     final titleStyle = ts(s.title, color: Colors.white, weight: FontWeight.w800);
@@ -569,11 +591,11 @@ class CapPage extends StatelessWidget {
                   children: [
                     if (above != null)
                       Text(
-                        above!,
+                        above,
                         style: ts(s.big ? 18 : 15, color: C.kernel, weight: FontWeight.w600),
                       ),
                     Semantics(header: true, child: Text(title, style: titleStyle)),
-                    if (below != null) Text(below!, style: ts(s.big ? 16 : 13, color: C.kernel)),
+                    if (below != null) Text(below, style: ts(s.big ? 16 : 13, color: C.kernel)),
                   ],
                 ),
               ),
@@ -587,23 +609,32 @@ class CapPage extends StatelessWidget {
       value: SystemUiOverlayStyle.light,
       child: Stack(
         children: [
-          ListView(
-            controller: controller,
-            padding: const EdgeInsets.only(bottom: 30),
-            children: [
-              _Overlap(
-                overlap: card == null ? 0 : overlap,
-                children: [
-                  CustomPaint(painter: const _CapPainter()),
-                  header,
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: card),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
-              ),
-            ],
+          NotificationListener<ScrollNotification>(
+            onNotification: _onScroll,
+            child: ListView(
+              controller: controller,
+              padding: const EdgeInsets.only(bottom: 30),
+              children: [
+                // 당긴 만큼 모자만 위로 늘인다. 무늬는 화면 위쪽에 붙어 있어 끊기거나 튀지 않고,
+                // 제목과 버튼, 걸친 카드는 모양 그대로 내용과 함께 내려온다.
+                ValueListenableBuilder<double>(
+                  valueListenable: _pulled,
+                  builder: (context, pulled, _) => _Overlap(
+                    overlap: card == null ? 0 : overlap,
+                    stretch: pulled,
+                    children: [
+                      const CustomPaint(key: Key('cap'), painter: _CapPainter()),
+                      header,
+                      Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: card),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+                ),
+              ],
+            ),
           ),
           // 내려서 볼 때도 시계와 배터리가 또렷하게. 머리글과 같은 무늬를 덧댄다.
           Positioned(
@@ -652,23 +683,31 @@ class _CapPainter extends CustomPainter {
   bool shouldRepaint(_CapPainter old) => old.rounded != rounded;
 }
 
-/// 자식 셋: 배경, 머리글, 카드. 배경은 카드 위쪽 [overlap]만큼까지 내려온다.
+/// 자식 셋: 배경, 머리글, 카드. 배경은 카드 위쪽 [overlap]만큼까지 내려오고, 위로 [stretch]만큼 더 늘어난다.
 class _Overlap extends MultiChildRenderObjectWidget {
-  const _Overlap({required this.overlap, required super.children});
-  final double overlap;
+  const _Overlap({required this.overlap, this.stretch = 0, required super.children});
+  final double overlap, stretch;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderOverlap(overlap);
+  RenderObject createRenderObject(BuildContext context) => _RenderOverlap(overlap, stretch);
   @override
-  void updateRenderObject(BuildContext context, _RenderOverlap r) => r.overlap = overlap;
+  void updateRenderObject(BuildContext context, _RenderOverlap r) => r
+    ..overlap = overlap
+    ..stretch = stretch;
 }
 
 class _OverlapData extends ContainerBoxParentData<RenderBox> {}
 
 class _RenderOverlap extends RenderBox
     with ContainerRenderObjectMixin<RenderBox, _OverlapData>, RenderBoxContainerDefaultsMixin<RenderBox, _OverlapData> {
-  _RenderOverlap(this._overlap);
-  double _overlap;
+  _RenderOverlap(this._overlap, this._stretch);
+  double _overlap, _stretch;
+  set stretch(double v) {
+    if (v == _stretch) return;
+    _stretch = v;
+    markNeedsLayout();
+  }
+
   set overlap(double v) {
     if (v == _overlap) return;
     _overlap = v;
@@ -686,7 +725,8 @@ class _RenderOverlap extends RenderBox
     final bg = firstChild!, title = childAfter(bg)!, card = childAfter(title)!;
     title.layout(BoxConstraints.tightFor(width: w), parentUsesSize: true);
     card.layout(BoxConstraints.tightFor(width: w), parentUsesSize: true);
-    bg.layout(BoxConstraints.tight(Size(w, title.size.height + _overlap)));
+    bg.layout(BoxConstraints.tight(Size(w, title.size.height + _overlap + _stretch)));
+    (bg.parentData! as _OverlapData).offset = Offset(0, -_stretch);
     (card.parentData! as _OverlapData).offset = Offset(0, title.size.height);
     size = Size(w, title.size.height + card.size.height);
   }
