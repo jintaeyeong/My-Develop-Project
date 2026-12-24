@@ -51,7 +51,7 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
-  int _tab = 0;
+  int _tab = 0, _historyVisit = 0;
   String? _day; // null이면 오늘
   late String _today;
   late final Store _store;
@@ -119,6 +119,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void _go(int tab) => setState(() {
     _tab = tab;
     _day = null;
+    // 기록 탭은 누를 때마다(이미 보고 있어도) 이번 달, 오늘로 돌아온다.
+    if (tab == 1) _historyVisit++;
   });
 
   @override
@@ -132,7 +134,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: Scaffold(
         body: switch (_tab) {
           0 => TodayPage(day: _day ?? store.today, onDay: (d) => setState(() => _day = d == store.today ? null : d)),
-          1 => const HistoryPage(),
+          1 => HistoryPage(key: ValueKey(_historyVisit)),
           2 => const MedsPage(),
           _ => const SettingsPage(),
         },

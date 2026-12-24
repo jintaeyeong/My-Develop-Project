@@ -402,7 +402,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('월·수·금 · 하루 1번 · 아침 · 1정'), findsOneWidget);
       expect(find.text('약 10주 남았어요 · 3월 1일까지'), findsOneWidget);
-      expect(find.textContaining('먹는 약'), findsNothing); // 내 약통은 종류로 나누지 않는다
+      // 내 약통은 두 묶음으로 나뉘고, 묶음마다 추가 버튼이 있다.
+      expect(find.text('평소 먹는 약', findRichText: true), findsOneWidget);
+      expect((find.text('+ 평소 먹는 약 추가').evaluate().length, find.text('+ 새 약 추가').evaluate().length), (1, 0));
 
       // 내일(수)은 먹는 날.
       expect(store.data.doses('2026-12-23'), hasLength(1));
@@ -982,6 +984,142 @@ void main() {
       expect(find.text('복용'), findsOneWidget);
     });
   });
+
+  group('기록 탭을 누르면 오늘 기록이 바로 보인다', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    Finder nav(String label) => find.descendant(of: find.byType(Scaffold).first, matching: find.text(label)).last;
+    bool selected(WidgetTester tester, String label) =>
+        tester.getSemantics(find.bySemanticsLabel(RegExp('^$label'))).flagsCollection.isSelected.toBoolOrNull() ??
+        false;
+
+    testWidgets('탭을 누르면 이번 달과 오늘이 골라져 있고, 다시 눌러도 오늘로 돌아온다', (tester) async {
+      var now = at(today, '09:12');
+      final store = await start(tester, names: [], clock: () => now);
+      await store.saveMed(
+        null,
+        name: '비타민D',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 300,
+        slots: [Slot.morning],
+        start: '2026-12-15',
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, nav('기록'));
+      expect(find.text('2026년 12월'), findsOneWidget);
+      expect(selected(tester, '12월 22일'), isTrue);
+      await tester.scrollUntilVisible(find.text('2026년 12월 22일 화요일'), 150, scrollable: find.byType(Scrollable).first);
+      expect(find.text('0 / 1 복용'), findsOneWidget);
+
+      // 다른 날을 보다가 시간 창을 닫아도 그 날짜 그대로.
+      await tap(tester, find.text('21'));
+      await tap(tester, find.bySemanticsLabel('비타민D 복용'));
+      await tester.tap(find.text('그만두기'));
+      await tester.pumpAndSettle();
+      expect((selected(tester, '12월 21일'), selected(tester, '12월 22일')), (true, false));
+      // 앱을 잠깐 나갔다 와도 그대로.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(selected(tester, '12월 21일'), isTrue);
+
+      // 달을 넘기면 지금처럼 아무 날도 골라져 있지 않다.
+      await tap(tester, find.bySemanticsLabel('지난달'));
+      expect(find.text('2026년 11월'), findsOneWidget);
+      expect(find.text('0 / 1 복용'), findsNothing); // 그날 기록이 안 보인다
+
+      // 기록 탭을 다시 누르면 이번 달, 오늘.
+      await tap(tester, nav('기록'));
+      expect(find.text('2026년 12월'), findsOneWidget);
+      expect(selected(tester, '12월 22일'), isTrue);
+
+      // 오늘을 고른 채 자정이 지나면 새 오늘로. 직접 고른 다른 날은 그대로.
+      now = at('2026-12-23', '00:05');
+      await store.refresh();
+      await tester.pumpAndSettle();
+      expect((selected(tester, '12월 23일'), selected(tester, '12월 22일')), (true, false));
+      await tap(tester, find.text('20'));
+      now = at('2026-12-24', '00:05');
+      await store.refresh();
+      await tester.pumpAndSettle();
+      expect(selected(tester, '12월 20일'), isTrue);
+
+      // 다른 탭에 갔다 와도 오늘.
+      await tap(tester, nav('설정'));
+      await tap(tester, nav('기록'));
+      expect(selected(tester, '12월 24일'), isTrue);
+    });
+
+    testWidgets('오늘 먹을 약이 없거나 담은 약이 없을 때의 글', (tester) async {
+      final store = await start(tester, names: []);
+      await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
+      await tester.pumpAndSettle();
+      await tap(tester, nav('기록'));
+      await tester.scrollUntilVisible(find.text('아직 담은 약이 없어요'), 150, scrollable: find.byType(Scrollable).first);
+      // 화요일인 오늘은 쉬는 날인 약만 있을 때.
+      await store.saveMed(
+        null,
+        name: '월수금약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 300,
+        slots: [Slot.morning],
+        days: mwf,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('오늘은 드실 약이 없어요'), findsOneWidget);
+      expect(find.text('2026년 12월 22일 화요일'), findsOneWidget);
+    });
+  });
+
+  for (final big in [false, true]) {
+    testWidgets('내 약통: 묶음마다 추가 버튼이 있고 그 종류가 골라진 채 열린다 (크게 보기 $big)', (tester) async {
+      final store = await start(tester, names: [], big: big, width: big ? 320 : 360);
+      // 한쪽만 있어도(여기서는 비상약만) 두 묶음의 제목과 버튼이 모두 보인다.
+      await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('내 약'));
+      await tester.pumpAndSettle();
+      expect(find.text('평소 먹는 약', findRichText: true), findsOneWidget);
+      expect(find.text('비상약  필요할 때만', findRichText: true), findsOneWidget);
+      final daily = find.text('+ 평소 먹는 약 추가'), rescue = find.text('+ 비상약 추가');
+      // 버튼은 자기 묶음 바로 아래에 있고, 누르는 영역은 48 이상이다.
+      expect(tester.getCenter(daily).dy, lessThan(tester.getCenter(find.text('두통약')).dy));
+      expect(tester.getCenter(rescue).dy, greaterThan(tester.getCenter(find.text('두통약')).dy));
+      for (final b in [daily, rescue]) {
+        expect(tester.getSize(find.ancestor(of: b, matching: find.byType(Tap))).height, greaterThanOrEqualTo(48));
+      }
+
+      await tester.ensureVisible(rescue);
+      await tester.pumpAndSettle();
+      await tester.tap(rescue);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('다시 먹기까지 간격', findRichText: true), findsOneWidget);
+      // 화면 안에서 종류를 바꿀 수도 있다.
+      await tester.tap(find.text('평소 먹는 약'));
+      await tester.pumpAndSettle();
+      expect(find.text('먹는 때'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(daily);
+      await tester.pumpAndSettle();
+      await tester.tap(daily);
+      await tester.pumpAndSettle();
+      expect(
+        (find.text('먹는 때').evaluate().length, find.textContaining('다시 먹기까지 간격', findRichText: true).evaluate().length),
+        (1, 0),
+      );
+    });
+  }
 
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {

@@ -14,41 +14,48 @@ class MedsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final data = StoreScope.of(context).data, s = Sz.of(context);
+    final data = StoreScope.of(context).data;
     final meds = data.activeMeds, rescues = data.rescueMeds;
     return CapPage(
       title: '내 약통',
       below: '약이 떨어지기 전에 미리 알려 드려요',
       children: [
-        // 비상약이 있을 때만 둘로 나눠 제목을 붙인다.
-        if (rescues.isEmpty) const SizedBox(height: 14) else const SectionTitle('평소 먹는 약'),
-        if (meds.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Text('아직 담은 약이 없어요', style: ts(s.body, color: C.sub)),
-          ),
+        // 묶음마다 제목과 추가 버튼을 둔다. 버튼은 그 묶음의 종류가 골라진 약 추가를 연다.
+        const SectionTitle('평소 먹는 약'),
         for (final m in meds) _MedCard(m, key: ValueKey(m.id)),
-        if (rescues.isNotEmpty) const SectionTitle('비상약', note: '필요할 때만'),
+        _AddButton('+ 평소 먹는 약 추가', color: C.chestnut, onTap: () => MedForm.open(context)),
+        const SizedBox(height: 14),
+        const SectionTitle('비상약', note: '필요할 때만'),
         for (final m in rescues) _RescueCard(m, key: ValueKey(m.id)),
-        const SizedBox(height: 4),
-        Tap(
-          onTap: () => MedForm.open(context),
-          child: CustomPaint(
-            painter: const _DashedBorder(),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                '+ 새 약 추가',
-                textAlign: TextAlign.center,
-                style: ts(s.big ? 18 : 14, color: C.chestnut, weight: bold),
-              ),
-            ),
-          ),
-        ),
+        _AddButton('+ 비상약 추가', color: C.violet, onTap: () => MedForm.open(context, null, MedKind.asNeeded)),
       ],
     );
   }
+}
+
+/// 묶음 아래의 점선 추가 버튼. 보이는 높이는 낮추되 누르는 영역은 48 이상이다.
+class _AddButton extends StatelessWidget {
+  const _AddButton(this.text, {required this.color, required this.onTap});
+  final String text;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tap(
+    onTap: onTap,
+    child: CustomPaint(
+      painter: _DashedBorder(color),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: ts(Sz.of(context).big ? 18 : 14, color: color, weight: bold),
+        ),
+      ),
+    ),
+  );
 }
 
 class _MedCard extends StatelessWidget {
@@ -202,13 +209,14 @@ class _RescueCard extends StatelessWidget {
 }
 
 class _DashedBorder extends CustomPainter {
-  const _DashedBorder();
+  const _DashedBorder(this.color);
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final path = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(16)));
+    final path = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(14)));
     final paint = Paint()
-      ..color = C.chestnut
+      ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     for (final m in path.computeMetrics()) {
@@ -219,5 +227,5 @@ class _DashedBorder extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DashedBorder old) => false;
+  bool shouldRepaint(_DashedBorder old) => old.color != color;
 }

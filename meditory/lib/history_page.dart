@@ -19,6 +19,10 @@ class _HistoryPageState extends State<HistoryPage> {
   DateTime? _month;
   String? _picked;
 
+  /// 기록 탭을 막 열었을 때는 오늘을 골라 둔다. 자정이 지나면 새 오늘을 따라간다.
+  /// 다른 날을 직접 고르거나 달을 넘기면 따라가지 않는다.
+  bool _followToday = true;
+
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context), data = store.data, s = Sz.of(context);
@@ -33,6 +37,7 @@ class _HistoryPageState extends State<HistoryPage> {
     void go(int n) => setState(() {
       _month = DateTime(month.year, month.month + n);
       _picked = null;
+      _followToday = false;
     });
     Widget arrow(IconData icon, String label, int n) => Tap(
       label: label,
@@ -43,7 +48,7 @@ class _HistoryPageState extends State<HistoryPage> {
         child: Icon(icon, color: C.chestnut),
       ),
     );
-    final picked = _picked;
+    final picked = _followToday ? today : _picked;
 
     return CapPage(
       title: '복용 기록',
@@ -139,7 +144,7 @@ class _HistoryPageState extends State<HistoryPage> {
                 ],
               ),
               const SizedBox(height: 4),
-              _calendar(context, store, month, today),
+              _calendar(context, store, month, today, picked),
               const SizedBox(height: 8),
               Wrap(
                 alignment: WrapAlignment.center,
@@ -170,7 +175,7 @@ class _HistoryPageState extends State<HistoryPage> {
     );
   }
 
-  Widget _calendar(BuildContext context, Store store, DateTime month, String today) {
+  Widget _calendar(BuildContext context, Store store, DateTime month, String today, String? picked) {
     final s = Sz.of(context);
     final count = DateTime(month.year, month.month + 1, 0).day;
     final lead = month.weekday % 7; // 일요일부터
@@ -180,7 +185,7 @@ class _HistoryPageState extends State<HistoryPage> {
           child: Text(w, style: ts(s.big ? 14 : 11, color: w == '일' ? C.red : C.sub)),
         ),
       for (var i = 0; i < lead; i++) const SizedBox.shrink(),
-      for (var d = 1; d <= count; d++) _cell(store, s, dayKey(DateTime(month.year, month.month, d)), d, today),
+      for (var d = 1; d <= count; d++) _cell(store, s, dayKey(DateTime(month.year, month.month, d)), d, today, picked),
     ];
     while (cells.length % 7 != 0) {
       cells.add(const SizedBox.shrink());
@@ -199,14 +204,17 @@ class _HistoryPageState extends State<HistoryPage> {
     );
   }
 
-  Widget _cell(Store store, Sz s, String day, int d, String today) {
-    final mark = store.data.mark(day, today), on = day == _picked, future = day.compareTo(today) > 0;
+  Widget _cell(Store store, Sz s, String day, int d, String today, String? picked) {
+    final mark = store.data.mark(day, today), on = day == picked, future = day.compareTo(today) > 0;
     final rescued = store.data.rescues.any((r) => r.day == day);
     return Tap(
       min: 0,
       selected: on,
       label: '${shortDate(day)} ${markLabel(mark)}${rescued ? ' 비상약' : ''}',
-      onTap: () => setState(() => _picked = day),
+      onTap: () => setState(() {
+        _picked = day;
+        _followToday = day == today;
+      }),
       child: Container(
         width: double.infinity,
         constraints: BoxConstraints(minHeight: s.big ? 54 : 48),
@@ -277,7 +285,13 @@ class _HistoryPageState extends State<HistoryPage> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 24),
           child: Text(
-            future ? '이날은 드실 약이 없어요' : '드실 약이 없는 날이에요',
+            future
+                ? '이날은 드실 약이 없어요'
+                : day != today
+                ? '드실 약이 없는 날이에요'
+                : data.activeMeds.isEmpty
+                ? '아직 담은 약이 없어요'
+                : '오늘은 드실 약이 없어요',
             textAlign: TextAlign.center,
             style: ts(s.body, color: C.sub),
           ),
