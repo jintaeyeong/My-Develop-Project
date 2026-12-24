@@ -846,6 +846,143 @@ void main() {
     });
   });
 
+  group('아직 오지 않은 날에 먹을 약', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> see(WidgetTester tester, String text) async {
+      await tester.scrollUntilVisible(find.text(text), 150, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+    }
+
+    void noButtons() {
+      for (final b in ['복용', '건너뛰기', '먹었어요', '시간 수정', '취소']) {
+        expect(find.text(b), findsNothing);
+      }
+    }
+
+    for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+      testWidgets('기록 달력의 앞날: 먹는 요일과 시작하는 날을 따라 보여 주고 버튼은 없다 (크게 보기 $big, 폭 $width)', (tester) async {
+        var now = at(today, '09:12'); // 12월 22일 화요일
+        final store = await start(tester, names: [], big: big, width: width, clock: () => now);
+        Future<void> add(String name, List<Slot> slots, {List<int> days = everyDay, String? start}) => store.saveMed(
+          null,
+          name: name,
+          dose: 10,
+          unit: '정',
+          meal: '식후',
+          stock: 300,
+          slots: slots,
+          days: days,
+          start: start,
+        );
+        await add('혈압약', [Slot.evening, Slot.morning]);
+        await add('월수금약', [Slot.lunch], days: mwf);
+        await add('새해약', [Slot.anytime], start: '2027-01-01');
+        await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
+        await tester.pumpAndSettle();
+        final logsBefore = store.data.logs.length;
+
+        await tap(tester, find.text('기록'));
+        // 토요일: 매일 먹는 약만, 아침이 저녁보다 먼저. 비상약은 나오지 않는다.
+        await tap(tester, find.text('26'));
+        await see(tester, '2026년 12월 26일 토요일에 먹을 약');
+        expect(find.text('예정'), findsOneWidget);
+        await see(tester, '저녁 18:00~21:00 · 1정');
+        expect(find.text('아침 09:00~12:00 · 1정'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('아침 09:00~12:00 · 1정')).dy,
+          lessThan(tester.getTopLeft(find.text('저녁 18:00~21:00 · 1정')).dy),
+        );
+        expect((find.text('월수금약').evaluate().length, find.text('두통약').evaluate().length), (0, 0));
+        noButtons();
+
+        // 연말: 12월 31일은 목요일이라 월수금약이 없다.
+        await tap(tester, find.text('31'));
+        await see(tester, '2026년 12월 31일 목요일에 먹을 약');
+        expect(find.text('월수금약'), findsNothing);
+
+        // 다음 달(새해 1월 1일 금요일): 월수금약과, 그날 시작하는 약까지.
+        await tap(tester, find.bySemanticsLabel('다음 달'));
+        expect(find.text('2027년 1월'), findsOneWidget);
+        await tap(tester, find.text('1').first);
+        await see(tester, '2027년 1월 1일 금요일에 먹을 약');
+        await see(tester, '편할 때 시간 자유 · 1정');
+        expect(find.text('점심 12:00~15:00 · 1정'), findsOneWidget);
+        noButtons();
+
+        // 약을 지우거나 요일을 고치면 바로 바뀐다.
+        await store.deleteMed(store.data.meds.firstWhere((m) => m.name == '새해약'));
+        final m = store.data.meds.firstWhere((m) => m.name == '월수금약');
+        await store.saveMed(
+          m,
+          name: m.name,
+          dose: 10,
+          unit: '정',
+          meal: '식후',
+          stock: 300,
+          slots: m.slots,
+          days: [DateTime.monday],
+        );
+        await tester.pumpAndSettle();
+        expect((find.text('새해약').evaluate().length, find.text('월수금약').evaluate().length), (0, 0));
+
+        // 앞날을 미리 저장해 두지 않고, 놓침이나 도토리로 세지도 않는다.
+        expect(store.data.logs.length, logsBefore);
+        expect(store.data.mark('2026-12-26', store.today), DayMark.none);
+        expect(store.data.month(2026, 12, store.today).total, 2); // 오늘(화)의 혈압약 2번뿐
+      });
+    }
+
+    testWidgets('먹을 약이 없는 앞날, 그리고 자정이 지나 그날이 오늘이 되면 체크할 수 있다', (tester) async {
+      var now = at(today, '09:12');
+      final store = await start(tester, names: [], clock: () => now);
+      await store.saveMed(
+        null,
+        name: '월수금약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 300,
+        slots: [Slot.morning],
+        days: mwf,
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('기록'));
+      await tap(tester, find.text('24')); // 목요일
+      await see(tester, '이날은 드실 약이 없어요');
+      expect(find.text('2026년 12월 24일 목요일에 먹을 약'), findsOneWidget);
+
+      await tap(tester, find.text('23')); // 수요일
+      await see(tester, '아침 09:00~12:00 · 1정');
+      noButtons();
+      // 날이 바뀌어 23일이 오늘이 되면 예정이 아니라 체크하는 줄이 된다.
+      now = at('2026-12-23', '00:05');
+      await store.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('예정'), findsNothing);
+      await see(tester, '복용');
+      expect(find.text('2026년 12월 23일 수요일'), findsOneWidget);
+    });
+
+    testWidgets('오늘 화면의 주간 날짜에서도 앞날은 보기만 한다', (tester) async {
+      final store = await start(tester, names: ['비타민D']);
+      await tap(tester, find.text('23'));
+      expect(find.text('먹을 약 · 예정'), findsOneWidget);
+      expect(find.text('이날 먹을 약은 1번이에요'), findsOneWidget);
+      expect(find.text('비타민D'), findsOneWidget);
+      noButtons();
+      expect(store.data.logs, isEmpty);
+      // 오늘로 돌아오면 그대로 체크할 수 있다.
+      await tap(tester, find.text('22'));
+      expect(find.text('복용'), findsOneWidget);
+    });
+  });
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);

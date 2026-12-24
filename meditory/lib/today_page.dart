@@ -48,7 +48,11 @@ class TodayPage extends StatelessWidget {
     final next = isToday && sorted.isNotEmpty && pending(sorted.first) ? sorted.first.slot : null;
 
     return CapPage(
-      above: isToday ? '오늘의 약' : '그날의 약',
+      above: isToday
+          ? '오늘의 약'
+          : future
+          ? '먹을 약 · 예정'
+          : '그날의 약',
       title: date,
       actions: [
         Tap(
@@ -94,7 +98,7 @@ class TodayPage extends StatelessWidget {
                 children: [
                   Text(
                     future
-                        ? '아직 오지 않은 날이에요'
+                        ? (doses.isEmpty ? '이날은 드실 약이 없어요' : '이날 먹을 약은 ${doses.length}번이에요')
                         : doses.isEmpty
                         ? (data.activeMeds.isEmpty
                               ? '평소 먹는 약은 없어요'
@@ -124,11 +128,19 @@ class TodayPage extends StatelessWidget {
           SectionTitle('${isToday ? '오늘' : '이날'} 먹은 비상약', note: '발자국에는 안 세요'),
           for (final r in rescues) RescueRow(r, key: ValueKey(('rescue', r.id))),
         ],
-        if (!future)
-          for (final g in sorted) ...[
-            SectionTitle(g.slot.label, note: '${data.slotText(g.slot)}${g.slot == next ? ' · 다음 복용' : ''}'),
-            for (final d in g.items) DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
-          ],
+        for (final g in sorted) ...[
+          SectionTitle(g.slot.label, note: '${data.slotText(g.slot)}${g.slot == next ? ' · 다음 복용' : ''}'),
+          for (final d in g.items)
+            if (future)
+              // 앞날은 보기만 한다. 복용, 건너뛰기 버튼이 없다.
+              PlannedRow(
+                d,
+                key: ValueKey(('planned', day, d.med.id, d.slot)),
+                desc: '${d.med.perDayText} · ${d.med.doseText} · ${d.med.meal}',
+              )
+            else
+              DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
+        ],
       ],
     );
   }

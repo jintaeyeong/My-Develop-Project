@@ -247,10 +247,12 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   List<Widget> _detail(BuildContext context, Store store, String day, String today) {
-    final s = Sz.of(context);
+    final s = Sz.of(context), data = store.data;
     final future = day.compareTo(today) > 0;
-    final doses = future ? const <Dose>[] : store.data.doses(day);
-    final rescues = store.data.rescuesOn(day);
+    // 앞날은 지금 설정(먹는 요일, 시작하는 날)으로 그때그때 계산해 보여 준다. 미리 저장해 두지 않는다.
+    final doses = data.doses(day);
+    final rescues = data.rescuesOn(day);
+    final date = '${dayDate(day).year}년 ${shortDate(day)} ${weekdayOf(day)}요일';
     return [
       Padding(
         padding: const EdgeInsets.only(top: 18, bottom: 8),
@@ -258,9 +260,12 @@ class _HistoryPageState extends State<HistoryPage> {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 8,
+          runSpacing: 4,
           children: [
-            Text('${dayDate(day).year}년 ${shortDate(day)} ${weekdayOf(day)}요일', style: ts(s.section, weight: bold)),
-            if (doses.isNotEmpty)
+            Text(future ? '$date에 먹을 약' : date, style: ts(s.section, weight: bold)),
+            if (future)
+              const PlannedBadge()
+            else if (doses.isNotEmpty)
               Text(
                 '${doses.where((d) => d.taken).length} / ${doses.length} 복용',
                 style: ts(s.button, color: C.chestnut, weight: FontWeight.w500),
@@ -272,12 +277,21 @@ class _HistoryPageState extends State<HistoryPage> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 24),
           child: Text(
-            future ? '아직 오지 않은 날이에요' : '드실 약이 없는 날이에요',
+            future ? '이날은 드실 약이 없어요' : '드실 약이 없는 날이에요',
             textAlign: TextAlign.center,
             style: ts(s.body, color: C.sub),
           ),
         ),
-      for (final d in doses) DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
+      for (final d in doses)
+        if (future)
+          // 먹는 때 순서(아침, 점심, 저녁, 편할 때)로, 보기만 한다.
+          PlannedRow(
+            d,
+            key: ValueKey(('planned', day, d.med.id, d.slot)),
+            desc: '${d.slot.label} ${data.slotText(d.slot)} · ${d.med.doseText}',
+          )
+        else
+          DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
       if (rescues.isNotEmpty) ...[
         const SectionTitle('비상약'),
         for (final r in rescues) RescueRow(r, key: ValueKey(('rescue', r.id))),

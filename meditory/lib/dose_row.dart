@@ -161,6 +161,53 @@ class DoseRow extends StatelessWidget {
   }
 }
 
+/// 아직 오지 않은 날에 먹을 약 한 줄. 보기만 하고 기록하는 버튼이 없다.
+class PlannedRow extends StatelessWidget {
+  const PlannedRow(this.dose, {super.key, required this.desc});
+  final Dose dose;
+  final String desc;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 11),
+      child: MergeSemantics(
+        child: SoftCard(
+          padding: const EdgeInsets.fromLTRB(14, 5, 12, 5),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: s.rowHeight - 10),
+            child: Row(
+              children: [
+                const PillBadge(),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TakenInfo(name: dose.med.name, desc: desc),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "예정" 표시. 지난 기록과 헷갈리지 않게 앞날에 붙인다.
+class PlannedBadge extends StatelessWidget {
+  const PlannedBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+    decoration: BoxDecoration(color: C.line, borderRadius: BorderRadius.circular(99)),
+    child: Text(
+      '예정',
+      style: ts(Sz.of(context).big ? 15 : 12, color: C.sub, weight: bold),
+    ),
+  );
+}
+
 /// 약 이름과 그 아래 설명.
 class TakenInfo extends StatelessWidget {
   const TakenInfo({super.key, required this.name, required this.desc});
