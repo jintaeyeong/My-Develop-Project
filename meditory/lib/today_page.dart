@@ -71,7 +71,7 @@ class TodayPage extends StatelessWidget {
                     future
                         ? '아직 오지 않은 날이에요'
                         : doses.isEmpty
-                        ? '먹을 약이 없던 날이에요'
+                        ? (isToday ? '오늘은 드실 약이 없어요' : '드실 약이 없는 날이에요')
                         : full
                         ? '도토리 1개를 얻었어요!'
                         : '${isToday ? '오늘' : '이날'} $taken / ${doses.length}번 먹었어요',

@@ -250,6 +250,11 @@ void main() {
     testWidgets('약 추가: 반 알, 기타 단위, mL, 직접 입력 (크게 보기 $big, 폭 $width)', (tester) async {
       final store = await start(tester, names: [], big: big, width: width);
       Future<void> tap(Finder f) async {
+        if (f.evaluate().isEmpty) {
+          // 목록 위쪽으로 밀려나 그려지지 않은 칸은 다시 내려서 찾는다.
+          await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+          await tester.pumpAndSettle();
+        }
         await tester.ensureVisible(f);
         await tester.pumpAndSettle();
         await tester.tap(f);
@@ -278,7 +283,7 @@ void main() {
       await tap(find.text('방울'));
       expect(find.text('한 번에 1방울'), findsOneWidget);
       expect(find.text('기타'), findsNothing); // 그 자리에 고른 단위가 보인다
-      await tap(find.text('방울'));
+      await tap(find.text('방울').first); // 남은 양 옆에도 단위가 보이므로 첫째 것
       await tap(find.text('mL'));
       final amount = find.byType(TextField).at(1); // 이름, 먹는 양, 남은 양 순서
       await tester.enterText(amount, '7.5');
@@ -303,7 +308,7 @@ void main() {
       // 고쳐서 직접 입력: 비어 있으면 안 되고, 앞뒤 공백은 뺀다. 7.5는 안 되는 단위라 1로 맞춘다.
       await tap(find.text('내 약'));
       await tap(find.text('감기약'));
-      await tap(find.text('mL'));
+      await tap(find.text('mL').first);
       await tap(find.text('직접 입력'));
       await tester.tap(find.text('이 단위로 할게요'));
       await tester.pumpAndSettle();
@@ -316,6 +321,61 @@ void main() {
       await tester.tap(find.text('저장하기'));
       await tester.pumpAndSettle();
       expect((store.data.activeMeds.single.unit, store.data.activeMeds.single.dose), ('스푼', 10));
+    });
+  }
+
+  for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+    testWidgets('약 추가: 먹는 요일을 고른다 (크게 보기 $big, 폭 $width)', (tester) async {
+      final store = await start(tester, names: [], big: big, width: width); // 오늘은 화요일
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('+ 첫 약 담기'));
+      await tester.enterText(find.byType(TextField).first, '혈압약');
+      await tap(find.text('아침'));
+      expect(find.text('매일'), findsOneWidget); // 새 약은 일곱 요일 모두
+      for (final d in ['화', '목', '토', '일']) {
+        await tap(find.bySemanticsLabel('$d요일'));
+      }
+      expect(find.text('주 3일'), findsOneWidget);
+      expect(find.textContaining('남았어요'), findsOneWidget);
+
+      // 하나도 없으면 저장되지 않고 이유를 알려 준다.
+      for (final d in ['월', '수', '금']) {
+        await tap(find.bySemanticsLabel('$d요일'));
+      }
+      expect(find.text('골라 주세요'), findsOneWidget);
+      await tester.tap(find.text('저장하기'));
+      await tester.pump();
+      expect(find.text('먹는 요일을 하나 이상 골라 주세요'), findsOneWidget);
+      expect(store.data.meds, isEmpty);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      for (final d in ['월', '수', '금']) {
+        await tap(find.bySemanticsLabel('$d요일'));
+      }
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(store.data.meds.single.days, mwf);
+      // 약은 있지만 오늘(화)은 쉬는 날.
+      expect(find.text('오늘은 드실 약이 없어요'), findsOneWidget);
+      expect(find.text('바구니가 비어 있어요'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('내 약'));
+      await tester.pumpAndSettle();
+      expect(find.text('월·수·금 · 하루 1번 · 아침 · 1정'), findsOneWidget);
+      expect(find.text('약 10주 남았어요 · 3월 1일까지'), findsOneWidget);
+      expect(find.textContaining('먹는 약'), findsNothing); // 내 약통은 종류로 나누지 않는다
+
+      // 내일(수)은 먹는 날.
+      expect(store.data.doses('2026-12-23'), hasLength(1));
     });
   }
 

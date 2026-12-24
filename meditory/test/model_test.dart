@@ -81,10 +81,131 @@ void main() {
     expect(m.slotsOn('2026-12-15'), isEmpty);
   });
 
-  test('며칠치와 곧 떨어져요', () {
-    final m = med(1, [Slot.morning, Slot.evening], stock: 11);
-    expect((m.daysLeft, m.low), (5, true));
-    expect(med(1, [Slot.morning, Slot.evening], stock: 12).low, isFalse);
+  group('언제까지 먹을 수 있는지', () {
+    // today = 12월 22일 화요일
+    test('남은 양과 먹는 때로 마지막 날과 남은 기간을 계산한다', () {
+      final two = med(1, [Slot.morning, Slot.evening], stock: 10).supply(today);
+      expect((two.lastDay, two.days, two.low, two.text), ('2026-12-26', 5, true, '약 5일 남았어요 · 12월 26일까지'));
+      final month = med(1, [Slot.morning], stock: 30).supply(today);
+      expect((month.lastDay, month.low, month.text), ('2027-01-20', false, '약 4주 남았어요 · 1월 20일까지'));
+      expect(med(1, [Slot.morning, Slot.evening], stock: 12).supply(today).low, isFalse);
+    });
+
+    test('먹는 요일만 센다: 월·수·금 6번이면 2주', () {
+      final s = med(1, [Slot.morning], stock: 6, days: mwf).supply(today);
+      // 수 금 / 월 수 금 / 월
+      expect((s.lastDay, s.days, s.text), ('2027-01-04', 14, '약 2주 남았어요 · 1월 4일까지'));
+    });
+
+    test('오늘 이미 먹은 것은 다시 세지 않고, 시작 전인 약은 시작하는 날부터 센다', () {
+      expect(med(1, [Slot.morning, Slot.evening], stock: 3).supply(today, leftToday: 1).lastDay, '2026-12-23');
+      final later = med(1, [Slot.morning], stock: 3, from: '2026-12-28').supply(today);
+      expect(later.lastDay, '2026-12-30');
+    });
+
+    test('한 번 먹을 양도 안 남았으면 모자라다고 한다', () {
+      final s = med(1, [Slot.morning], stock: 0.5, dose: 1.5).supply(today);
+      expect((s.lastDay, s.low, s.text), (null, true, '남은 약이 모자라요'));
+      expect(med(1, [Slot.morning], stock: 999).supply(today).text, '2년 넘게 남았어요');
+    });
+
+    test('반 알과 mL처럼 소수여도 맞다', () {
+      // 반 알씩 하루 두 번 = 하루 1정. 5.5정이면 5일하고 한 번 더.
+      final half = med(1, [Slot.morning, Slot.evening], stock: 5.5, dose: 0.5).supply(today);
+      expect((half.lastDay, half.days), ('2026-12-27', 6));
+      expect(med(1, [Slot.morning], stock: 30, dose: 7.5).supply(today).days, 4);
+    });
+  });
+
+  group('먹는 요일 (월·수·금 약)', () {
+    // 12월: 21 월, 22 화(today), 23 수, 25 금, 28 월
+    final m = med(1, [Slot.morning], days: mwf);
+
+    test('안 먹는 날은 먹을 약에서 빠지고 달력에 표시가 없다', () {
+      final d = AppData(
+        meds: [m],
+        logs: {
+          '2026-12-18': {(1, Slot.morning): tookIt},
+        },
+      );
+      expect(d.doses('2026-12-21'), hasLength(1));
+      expect(d.doses(today), isEmpty);
+      expect(d.mark(today, today), DayMark.none);
+      expect(d.mark('2026-12-19', today), DayMark.none); // 토요일
+      expect(d.mark('2026-12-18', today), DayMark.full);
+      expect(d.mark('2026-12-21', today), DayMark.missed);
+      expect(m.perDayText, '월·수·금 · 하루 1번');
+      expect(med(2, [Slot.morning]).perDayText, '하루 1번');
+    });
+
+    test('복용률과 도토리는 먹는 날만 센다', () {
+      // 12월 1일~22일의 월·수·금은 9번(2 4 7 9 11 14 16 18 21).
+      final d = AppData(
+        meds: [m],
+        logs: {
+          for (final day in ['2026-12-02', '2026-12-04', '2026-12-07', '2026-12-18', '2026-12-21'])
+            day: {(1, Slot.morning): tookIt},
+        },
+      );
+      final stat = d.month(2026, 12, today);
+      expect((stat.total, stat.taken, stat.percent, stat.acorns), (9, 5, 56, 5));
+    });
+
+    test('이어 모으기는 쉬는 날에 끊기지도 늘지도 않는다', () {
+      AppData taken(List<String> days) => AppData(
+        meds: [m],
+        logs: {
+          for (final day in days) day: {(1, Slot.morning): tookIt},
+        },
+      );
+      // 금(18)·월(21)을 먹었다. 오늘(화)은 쉬는 날.
+      expect(taken(['2026-12-18', '2026-12-21']).streak(today), 2);
+      expect(taken(['2026-12-16', '2026-12-18', '2026-12-21']).streak(today), 3);
+      // 금요일을 놓치면 거기서 끊긴다.
+      expect(taken(['2026-12-16', '2026-12-21']).streak(today), 1);
+      // 다음 먹는 날(수)에 먹으면 하나 는다.
+      expect(taken(['2026-12-18', '2026-12-21', '2026-12-23']).streak('2026-12-23'), 3);
+      // 처음 담은 날보다 앞으로는 세지 않는다.
+      expect(
+        taken([
+          for (final i in [2, 4, 7, 9, 11, 14, 16, 18, 21]) '2026-12-${'$i'.padLeft(2, '0')}',
+        ]).streak(today),
+        9,
+      );
+    });
+
+    test('알림은 먹는 요일에만 울린다', () {
+      final p = planAlarms(
+        AppData(
+          meds: [
+            m,
+            med(2, [Slot.evening]),
+          ],
+        ),
+        at(today, '10:00'),
+      );
+      final morning = [
+        for (final a in p)
+          if (a.slot == Slot.morning) a,
+      ];
+      expect(morning.map((a) => a.at.weekday).toSet(), mwf.toSet());
+      expect(morning.every((a) => a.weekly), isTrue);
+      expect(morning.first.at, at('2026-12-23', '09:00'));
+      expect(p.where((a) => a.slot == Slot.evening), hasLength(7));
+    });
+
+    test('아직 시작하지 않은 약은 시작하는 날부터 울린다', () {
+      final later = med(1, [Slot.morning], from: '2026-12-30');
+      final p = planAlarms(AppData(meds: [later]), at(today, '10:00'));
+      expect(p.map((a) => a.at).reduce((a, b) => a.isBefore(b) ? a : b), at('2026-12-30', '09:00'));
+      expect(p.every((a) => !a.weekly), isTrue);
+      expect(p.where((a) => a.at.weekday == DateTime.wednesday).map((a) => a.at).take(2), [
+        at('2026-12-30', '09:00'),
+        at('2027-01-06', '09:00'),
+      ]);
+      // 시작한 뒤에는 다시 매주 반복.
+      expect(planAlarms(AppData(meds: [later]), at('2026-12-30', '10:00')).every((a) => a.weekly), isTrue);
+    });
   });
 
   group('양과 단위', () {
@@ -112,16 +233,6 @@ void main() {
         doseFits(0, 'mL'),
         doseFits(15, '스푼'),
       ], everyElement(isFalse));
-    });
-
-    test('며칠치와 곧 떨어져요는 소수에서도 맞다', () {
-      // 반 알씩 하루 두 번 = 하루 1정.
-      final half = med(1, [Slot.morning, Slot.evening], stock: 5.5, dose: 0.5);
-      expect((half.daysLeft, half.low), (5, true));
-      expect(med(1, [Slot.morning, Slot.evening], stock: 6, dose: 0.5).low, isFalse);
-      // 남은 양이 한 번 먹는 양보다 적으면 0일치.
-      expect(med(1, [Slot.morning], stock: 0.5, dose: 1.5).daysLeft, 0);
-      expect(med(1, [Slot.morning], stock: 30, dose: 7.5).daysLeft, 4);
     });
   });
 

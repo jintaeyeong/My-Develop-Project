@@ -232,7 +232,7 @@ class _HistoryPageState extends State<HistoryPage> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 24),
           child: Text(
-            future ? '아직 오지 않은 날이에요' : '먹을 약이 없던 날이에요',
+            future ? '아직 오지 않은 날이에요' : '드실 약이 없는 날이에요',
             textAlign: TextAlign.center,
             style: ts(s.body, color: C.sub),
           ),

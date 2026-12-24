@@ -233,4 +233,75 @@ void main() {
     final again = await (await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate)).load();
     expect(again.meds.first.stockText, '28.5정');
   });
+
+  test('먹는 요일을 바꾸면 바꾼 날부터 적용되고 지난 기록은 그대로다', () async {
+    var now = at('2026-12-14', '09:12'); // 월요일
+    final dir = await Directory.systemTemp.createTemp('meditory');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/t.db';
+    final repo = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+    final s = await Store.open(repo, FakeAlarms(), clock: () => now);
+    await s.saveMed(null, name: '혈압약', dose: 10, unit: '정', meal: '식후', stock: 300, slots: [Slot.morning]);
+    await s.take('2026-12-14', s.data.doses('2026-12-14').single);
+    now = at('2026-12-15', '09:12'); // 화요일
+    await s.take('2026-12-15', s.data.doses('2026-12-15').single);
+
+    now = at('2026-12-16', '09:12'); // 수요일에 월·수·금으로 바꾼다
+    final m = s.data.meds.single;
+    await s.saveMed(
+      m,
+      name: m.name,
+      dose: m.dose,
+      unit: m.unit,
+      meal: m.meal,
+      stock: m.stock,
+      slots: m.slots,
+      days: mwf,
+    );
+    await repo.close();
+
+    final d = await (await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate)).load();
+    expect(d.meds.single.perDayText, '월·수·금 · 하루 1번');
+    // 화요일(15일)은 바꾸기 전이라 먹을 날로 남아 있고 기록도 그대로다.
+    expect(d.doses('2026-12-15').single.taken, isTrue);
+    expect(d.mark('2026-12-15', '2026-12-18'), DayMark.full);
+    // 바꾼 뒤의 목요일은 쉬는 날, 금요일은 먹는 날.
+    expect(d.doses('2026-12-17'), isEmpty);
+    expect(d.doses('2026-12-18'), hasLength(1));
+    expect(d.mark('2026-12-17', '2026-12-18'), DayMark.none);
+  });
+
+  test('먹기 시작하는 날 전에는 먹을 약에 나오지 않는다', () async {
+    final s = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => at(today, '09:12'));
+    await s.saveMed(
+      null,
+      name: '감기약',
+      dose: 10,
+      unit: '정',
+      meal: '식후',
+      stock: 30,
+      slots: [Slot.morning],
+      start: '2026-12-25',
+    );
+    expect(s.data.doses(today), isEmpty);
+    expect(s.data.doses('2026-12-25'), hasLength(1));
+    expect(s.data.supply(s.data.meds.single, today).text, '약 6일 남았어요 · 12월 27일까지');
+    // 시작 전에 먹는 때를 고쳐도 시작하는 날은 당겨지지 않는다.
+    final m = s.data.meds.single;
+    await s.saveMed(m, name: m.name, dose: 10, unit: '정', meal: '식후', stock: 30, slots: [Slot.evening]);
+    expect(s.data.meds.single.startDay, '2026-12-25');
+    expect(s.data.doses(today), isEmpty);
+  });
+
+  test('먹고 지우면 언제까지 남는지도 따라 바뀐다', () async {
+    final s = await storeWith(await memoryRepo(), stock: 3, slots: [Slot.morning, Slot.evening]);
+    String until() => s.data.supply(s.data.meds.single, today).lastDay!;
+    expect(until(), '2026-12-23'); // 오늘 2번, 내일 1번
+    await s.take(today, s.data.doses(today).first);
+    expect(until(), '2026-12-23'); // 2정 남음: 오늘 저녁, 내일 아침
+    await s.skip(today, s.data.doses(today).last);
+    expect(until(), '2026-12-23'); // 오늘 저녁을 건너뛰면 내일 아침·저녁
+    await s.clear(today, s.data.doses(today).first);
+    expect(s.data.meds.single.stockText, '3정');
+  });
 }

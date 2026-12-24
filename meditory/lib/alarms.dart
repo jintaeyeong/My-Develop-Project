@@ -76,6 +76,7 @@ const _weeksAhead = 8;
 /// 요일과 시간대마다 "매주 반복" 알림을 하나씩 둔다. 폰이 알아서 이어 가므로 앱을 오래 안 열어도
 /// 끊기지 않는다. 반복 알림은 이번 차례만 건너뛸 수가 없어서, 오늘 미리 챙긴 시간대는 반복을 빼고
 /// 한 번짜리 알림으로 바꿔 둔다. 그 시간이 지나고 앱이나 알림 버튼을 쓰면 다시 반복으로 돌아온다.
+/// 먹는 요일이 아닌 날은 먹을 약이 없으니 알림도 없다.
 List<PlannedAlarm> planAlarms(AppData data, DateTime now) {
   if (!data.alarm) return const [];
   PlannedAlarm? make(String day, Slot slot, DateTime at, {bool snoozed = false, bool weekly = false}) {
@@ -101,7 +102,9 @@ List<PlannedAlarm> planAlarms(AppData data, DateTime now) {
       var day = addDays(today, i);
       if (!range.startOn(day).isAfter(now)) day = addDays(day, 7);
       final touched = data.logs[day]?.keys.any((k) => k.$2 == slot) ?? false;
-      if (!touched) {
+      // 아직 시작하지 않은 약이 있는 시간대는 주마다 먹을 약이 달라지니 반복으로 둘 수 없다.
+      final changing = data.activeMeds.any((m) => m.startDay.compareTo(today) > 0 && m.slots.contains(slot));
+      if (!touched && !changing) {
         plan.add(make(day, slot, range.startOn(day), weekly: true));
         continue;
       }

@@ -89,10 +89,17 @@ const defaultTimes = {
 };
 
 /// [from] 날부터 적용되는 먹는 때. 수정해도 지난 기록의 기준이 바뀌지 않게 날짜별로 남긴다.
+/// 월(1)~일(7) 모두.
+const everyDay = [1, 2, 3, 4, 5, 6, 7];
+
+/// [from] 날부터 적용되는 먹는 때와 먹는 요일. 수정해도 지난 기록의 기준이 바뀌지 않게 날짜별로 남긴다.
 class Schedule {
-  const Schedule(this.from, this.slots);
+  const Schedule(this.from, this.slots, {this.days = everyDay});
   final String from;
   final List<Slot> slots;
+
+  /// 먹는 요일. 월(1)~일(7).
+  final List<int> days;
 }
 
 class Med {
@@ -124,21 +131,62 @@ class Med {
   bool get active => endedOn == null;
   List<Slot> get slots => schedules.isEmpty ? const [] : schedules.last.slots;
 
+  /// 먹는 요일(월 1 ~ 일 7)과 먹기 시작하는 날.
+  List<int> get days => schedules.isEmpty ? everyDay : schedules.last.days;
+  String get startDay => schedules.isEmpty ? '' : schedules.first.from;
+
   List<Slot> slotsOn(String day) {
     if (kind != MedKind.daily) return const [];
     if (endedOn != null && day.compareTo(endedOn!) >= 0) return const [];
-    var result = const <Slot>[];
+    Schedule? at;
     for (final s in schedules) {
-      if (s.from.compareTo(day) <= 0) result = s.slots;
+      if (s.from.compareTo(day) <= 0) at = s;
     }
-    return result;
+    return at == null || !at.days.contains(dayDate(day).weekday) ? const [] : at.slots;
   }
 
-  String get perDayText => '하루 ${slots.length}번';
+  /// 매일이 아니면 "월·수·금 · 하루 1번"처럼 요일을 앞에 붙인다.
+  String get perDayText => '${days.length == 7 ? '' : '${daysText(days)} · '}하루 ${slots.length}번';
   String get doseText => doseLabel(dose, unit);
   String get stockText => '${amountText(stock)}$unit';
-  int get daysLeft => slots.isEmpty ? 0 : stock ~/ (dose * slots.length);
-  bool get low => daysLeft <= 5;
+
+  /// 남은 양으로 언제까지 먹을 수 있는지. 먹는 요일과 시작하는 날을 따라 하루씩 세어 본다.
+  /// [leftToday]는 오늘 아직 안 먹은 횟수(모르면 오늘 먹을 횟수 전부).
+  Supply supply(String today, {int? leftToday}) {
+    if (dose <= 0 || slots.isEmpty || days.isEmpty) return const Supply(null, 0);
+    var left = stock ~/ dose; // 먹을 수 있는 횟수
+    String? last;
+    for (var i = 0; i < Supply.maxDays && left > 0; i++) {
+      final day = addDays(today, i);
+      final need = i == 0 && leftToday != null ? leftToday : slotsOn(day).length;
+      if (need == 0) continue;
+      left -= need;
+      last = day;
+    }
+    return Supply(last, last == null ? 0 : dayDate(last).difference(dayDate(today)).inDays + 1, enough: left > 0);
+  }
+}
+
+String daysText(List<int> days) => days.length == 7 ? '매일' : [for (final d in days) weekdays[d - 1]].join('·');
+
+/// 약이 언제까지 남는지. [days]는 오늘부터 [lastDay]까지의 날 수(오늘 포함).
+class Supply {
+  const Supply(this.lastDay, this.days, {this.enough = false});
+  final String? lastDay;
+  final int days;
+
+  /// [maxDays] 넘게 남았다.
+  final bool enough;
+  static const maxDays = 730;
+
+  /// 닷새 안에 떨어진다.
+  bool get low => !enough && days <= 5;
+
+  String get text {
+    if (lastDay == null) return '남은 약이 모자라요';
+    if (enough) return '2년 넘게 남았어요';
+    return '약 ${days < 7 ? '$days일' : '${days ~/ 7}주'} 남았어요 · ${shortDate(lastDay!)}까지';
+  }
 }
 
 /// 복용 또는 건너뛰기 기록 하나.
@@ -250,13 +298,24 @@ class AppData {
   }
 
   /// 며칠째 도토리를 이어 모았는지. 오늘은 다 먹었을 때만 더한다.
+  /// 먹을 약이 없는 날(쉬는 요일)은 끊지도 늘리지도 않는다.
   int streak(String today) {
     var n = mark(today, today) == DayMark.full ? 1 : 0;
-    for (var day = addDays(today, -1); mark(day, today) == DayMark.full; day = addDays(day, -1)) {
+    final first = meds.fold<String?>(null, (a, m) => a == null || m.startDay.compareTo(a) < 0 ? m.startDay : a);
+    if (first == null) return n;
+    for (var day = addDays(today, -1); day.compareTo(first) >= 0; day = addDays(day, -1)) {
+      final m = mark(day, today);
+      if (m == DayMark.none) continue;
+      if (m != DayMark.full) break;
       n++;
     }
     return n;
   }
+
+  Supply supply(Med m, String today) => m.supply(
+    today,
+    leftToday: doses(today).where((d) => d.med.id == m.id && d.pending && m.slotsOn(today).contains(d.slot)).length,
+  );
 }
 
 class MonthStat {

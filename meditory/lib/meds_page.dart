@@ -19,7 +19,7 @@ class MedsPage extends StatelessWidget {
       title: '내 약통',
       below: '약이 떨어지기 전에 미리 알려 드려요',
       children: [
-        const SectionTitle('매일 먹는 약'),
+        const SizedBox(height: 14),
         if (meds.isEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
@@ -54,7 +54,8 @@ class _MedCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Sz.of(context);
-    final color = med.low ? C.orange : C.chestnut;
+    final store = StoreScope.of(context), supply = store.data.supply(med, store.today);
+    final color = supply.low ? C.orange : C.chestnut;
     final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: C.orangeSoft, borderRadius: BorderRadius.circular(99)),
@@ -84,11 +85,11 @@ class _MedCard extends StatelessWidget {
                           '${med.perDayText} · ${med.slots.map((x) => x.label).join(', ')} · ${med.doseText}',
                           style: ts(s.desc, color: C.sub),
                         ),
-                        if (med.low && s.big) Padding(padding: const EdgeInsets.only(top: 4), child: badge),
+                        if (supply.low && s.big) Padding(padding: const EdgeInsets.only(top: 4), child: badge),
                       ],
                     ),
                   ),
-                  if (med.low && !s.big) badge,
+                  if (supply.low && !s.big) badge,
                   const Icon(Icons.chevron_right, color: C.faint),
                 ],
               ),
@@ -96,8 +97,14 @@ class _MedCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text('남은 약 · 약 ${med.daysLeft}일치', style: ts(s.desc, color: C.sub)),
+                    child: Text(
+                      med.startDay.compareTo(store.today) > 0
+                          ? '${shortDate(med.startDay)}부터 · ${supply.text}'
+                          : supply.text,
+                      style: ts(s.desc, color: C.sub),
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Text(med.stockText, style: ts(s.desc, weight: bold)),
                 ],
               ),

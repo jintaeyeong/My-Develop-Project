@@ -16,7 +16,7 @@ class Repo {
     final db = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'meditory.db'),
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         // 뒤에서 도는 쪽이 닫아도 앱의 연결이 끊기지 않게 따로 연다.
         singleInstance: !background,
         onCreate: (db, _) async {
@@ -26,7 +26,8 @@ CREATE TABLE meds(
   unit TEXT NOT NULL, meal TEXT NOT NULL, stock INTEGER NOT NULL, ended_on TEXT)''');
           await db.execute('''
 CREATE TABLE schedules(
-  med_id INTEGER NOT NULL, from_day TEXT NOT NULL, slots TEXT NOT NULL, PRIMARY KEY(med_id, from_day))''');
+  med_id INTEGER NOT NULL, from_day TEXT NOT NULL, slots TEXT NOT NULL,
+  days TEXT NOT NULL DEFAULT '$_everyDay', PRIMARY KEY(med_id, from_day))''');
           await db.execute('''
 CREATE TABLE dose_logs(
   med_id INTEGER NOT NULL, day TEXT NOT NULL, slot TEXT NOT NULL, taken INTEGER NOT NULL, time TEXT NOT NULL,
@@ -42,6 +43,10 @@ CREATE TABLE snoozes(
             await db.execute('UPDATE meds SET dose = dose * 10, stock = stock * 10');
             await db.execute('UPDATE dose_logs SET dose = dose * 10, used = used * 10');
           }
+          if (from < 3) {
+            // 먹는 요일을 더했다. 전에 담은 약은 모두 매일이다.
+            await db.execute("ALTER TABLE schedules ADD COLUMN days TEXT NOT NULL DEFAULT '$_everyDay'");
+          }
         },
       ),
     );
@@ -50,6 +55,8 @@ CREATE TABLE snoozes(
 
   Future<void> close() => _db.close();
 
+  static const _everyDay = '1,2,3,4,5,6,7';
+  static String _joinDays(Iterable<int> d) => ([...d]..sort()).join(',');
   static String _joinSlots(Iterable<Slot> s) => s.map((x) => x.name).join(',');
   static List<Slot> _splitSlots(String s) => [
     for (final x in Slot.values)
@@ -59,7 +66,13 @@ CREATE TABLE snoozes(
   Future<AppData> load() => _db.transaction((t) async {
     final schedules = <int, List<Schedule>>{};
     for (final r in await t.query('schedules', orderBy: 'from_day')) {
-      (schedules[r['med_id'] as int] ??= []).add(Schedule(r['from_day'] as String, _splitSlots(r['slots'] as String)));
+      (schedules[r['med_id'] as int] ??= []).add(
+        Schedule(
+          r['from_day'] as String,
+          _splitSlots(r['slots'] as String),
+          days: [for (final d in (r['days'] as String).split(',')) ?int.tryParse(d)],
+        ),
+      );
     }
     final meds = [
       for (final r in await t.query('meds', orderBy: 'id'))
@@ -122,6 +135,7 @@ CREATE TABLE snoozes(
   static Future<void> _setting(DatabaseExecutor t, String key, String value) =>
       t.insert('settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
 
+  /// [start]는 먹기 시작하는 날.
   Future<int> addMed({
     required String name,
     required int dose,
@@ -129,7 +143,8 @@ CREATE TABLE snoozes(
     required String meal,
     required int stock,
     required List<Slot> slots,
-    required String today,
+    required List<int> days,
+    required String start,
   }) => _db.transaction((t) async {
     final id = await t.insert('meds', {
       'kind': MedKind.daily.name,
@@ -139,11 +154,11 @@ CREATE TABLE snoozes(
       'meal': meal,
       'stock': stock,
     });
-    await t.insert('schedules', {'med_id': id, 'from_day': today, 'slots': _joinSlots(slots)});
+    await t.insert('schedules', {'med_id': id, 'from_day': start, 'slots': _joinSlots(slots), 'days': _joinDays(days)});
     return id;
   });
 
-  /// [stock]이 null이면 남은 양은 건드리지 않는다.
+  /// [stock]이 null이면 남은 양은 건드리지 않는다. 먹는 때나 요일을 바꾸면 [today]부터 적용한다.
   Future<void> updateMed(
     Med old, {
     required String name,
@@ -152,6 +167,7 @@ CREATE TABLE snoozes(
     required String meal,
     required int? stock,
     required List<Slot> slots,
+    required List<int> days,
     required String today,
   }) => _db.transaction((t) async {
     await t.update(
@@ -160,11 +176,13 @@ CREATE TABLE snoozes(
       where: 'id = ?',
       whereArgs: [old.id],
     );
-    if (_joinSlots(old.slots) == _joinSlots(slots)) return;
+    if (_joinSlots(old.slots) == _joinSlots(slots) && _joinDays(old.days) == _joinDays(days)) return;
     await t.insert('schedules', {
       'med_id': old.id,
-      'from_day': today,
+      // 아직 시작하지 않은 약은 시작하는 날을 당기지 않는다.
+      'from_day': today.compareTo(old.startDay) < 0 ? old.startDay : today,
       'slots': _joinSlots(slots),
+      'days': _joinDays(days),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   });
 

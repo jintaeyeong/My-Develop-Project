@@ -87,6 +87,7 @@ class Store extends ChangeNotifier {
 
   bool canSnooze(AlarmTarget t) => (data.snoozes[(t.day, t.slot)]?.count ?? 0) < Snooze.maxCount;
 
+  /// [start]는 새 약을 먹기 시작하는 날(기본은 오늘). 고칠 때는 쓰지 않는다.
   Future<void> saveMed(
     Med? old, {
     required String name,
@@ -95,9 +96,20 @@ class Store extends ChangeNotifier {
     required String meal,
     required int stock,
     required List<Slot> slots,
+    List<int> days = everyDay,
+    String? start,
   }) async {
     if (old == null) {
-      await _repo.addMed(name: name, dose: dose, unit: unit, meal: meal, stock: stock, slots: slots, today: today);
+      await _repo.addMed(
+        name: name,
+        dose: dose,
+        unit: unit,
+        meal: meal,
+        stock: stock,
+        slots: slots,
+        days: days,
+        start: start ?? today,
+      );
     } else {
       await _repo.updateMed(
         old,
@@ -107,6 +119,7 @@ class Store extends ChangeNotifier {
         meal: meal,
         stock: stock == old.stock ? null : stock,
         slots: slots,
+        days: days,
         today: today,
       );
     }
