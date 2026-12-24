@@ -8,6 +8,7 @@ import 'history_page.dart';
 import 'lock.dart';
 import 'meds_page.dart';
 import 'onboarding.dart';
+import 'refill.dart';
 import 'settings_page.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -75,9 +76,34 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    _store = StoreScope.of(context);
+    _store = StoreScope.of(context)..addListener(_watchDone);
     _today = _store.today;
     WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+  }
+
+  /// 다 먹었다고 곧 안내할 약(약 id → 기다리는 타이머).
+  final _doneTimers = <int, Timer>{};
+  bool _opened = false;
+
+  /// 남은 약까지만 먹는 약의 마지막 것을 먹었으면 한 번 안내한다. 복용 직후에는 5초 되돌리기를 쓸 수
+  /// 있게 그 안내가 끝난 뒤에 띄운다. 알림 버튼으로 먹었으면 다음에 앱을 열 때 바로 띄운다.
+  void _watchDone() {
+    final wait = _opened ? const Duration(milliseconds: 5500) : Duration.zero;
+    _opened = true;
+    for (final m in _store.data.finishedMeds) {
+      if (_store.data.doneAsked.contains(m.id) || _doneTimers.containsKey(m.id)) continue;
+      if (_store.data.pastUse(m).count == 0) continue; // 처음부터 0개로 담은 약
+      _doneTimers[m.id] = Timer(wait, () => unawaited(_askDone(m.id)));
+    }
+  }
+
+  Future<void> _askDone(int id) async {
+    _doneTimers.remove(id);
+    // 그사이 되돌렸거나 채웠거나 옮겼으면 묻지 않는다.
+    final m = _store.data.finishedMeds.where((x) => x.id == id).firstOrNull;
+    if (m == null || !mounted || _store.data.doneAsked.contains(id)) return;
+    await _store.markDoneAsked(id);
+    if (mounted) await askDone(context, m);
   }
 
   void _start() {
@@ -115,6 +141,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _store.removeListener(_watchDone);
+    for (final t in _doneTimers.values) {
+      t.cancel();
+    }
     _sub.cancel();
     _clock.cancel();
     super.dispose();

@@ -797,6 +797,265 @@ void main() {
     });
   });
 
+  group('남은 약까지만 먹는 약', () {
+    late DateTime now;
+    late Repo repo;
+    Future<Store> open({
+      List<Slot> slots = Slot.timedSlots,
+      num stock = 5,
+      List<int> days = everyDay,
+      String? start,
+    }) async {
+      repo = await memoryRepo();
+      final s = await Store.open(repo, FakeAlarms(), clock: () => now);
+      await s.saveMed(
+        null,
+        name: '감기약',
+        dose: 10,
+        unit: '포',
+        meal: '식후',
+        stock: (stock * 10).round(),
+        slots: slots,
+        days: days,
+        start: start,
+        finite: true,
+      );
+      return s;
+    }
+
+    Future<void> go(Store s, String day, String time) async {
+      now = at(day, time);
+      await s.refresh();
+    }
+
+    Med m(Store s) => s.data.meds.firstWhere((x) => x.name == '감기약');
+    List<String> slotsOn(Store s, String day) => [for (final d in s.data.doses(day)) d.slot.label];
+    Future<void> take(Store s, String day, Slot slot) =>
+        s.take(day, s.data.doses(day).firstWhere((d) => d.slot == slot));
+
+    test('하루 3번에 5포: 약이 떨어지는 때까지만 나오고 그 뒤에는 나오지 않는다', () async {
+      now = at(today, '08:00');
+      final s = await open();
+      expect(m(s).finite, isTrue);
+      expect(s.data.supply(m(s), today).textFor(finite: true), '12월 23일 점심까지 먹고 끝나요');
+      expect(slotsOn(s, today), ['아침', '점심', '저녁']);
+      expect(slotsOn(s, '2026-12-23'), ['아침', '점심']); // 마지막 날은 일부만
+      expect([slotsOn(s, '2026-12-24'), slotsOn(s, '2027-01-10')], [isEmpty, isEmpty]);
+      // 알림도 그때까지만 예약한다(반복 알림으로 두지 않는다).
+      final alarms = planAlarms(s.data, now);
+      expect(alarms.map((a) => (a.day, a.slot)).toSet(), {
+        (today, Slot.morning),
+        (today, Slot.lunch),
+        (today, Slot.evening),
+        ('2026-12-23', Slot.morning),
+        ('2026-12-23', Slot.lunch),
+      });
+      expect(alarms.any((a) => a.weekly), isFalse);
+      // 계속 먹는 약은 지금처럼 떨어진 뒤에도 나온다.
+      await s.saveMed(null, name: '혈압약', dose: 10, unit: '정', meal: '식후', stock: 10, slots: [Slot.morning]);
+      expect(s.data.doses('2026-12-30').map((d) => d.med.name), ['혈압약']);
+    });
+
+    test('건너뛰면 끝이 뒤로 밀리고, 다 먹으면 남은 때는 사라지며 도토리를 받는다. 되돌리면 원래대로', () async {
+      now = at(today, '08:00');
+      final s = await open(stock: 3);
+      expect(slotsOn(s, '2026-12-23'), isEmpty);
+      await s.skip(today, s.data.doses(today).first);
+      expect(s.data.supply(m(s), today).textFor(finite: true), '12월 23일 아침까지 먹고 끝나요');
+      expect(slotsOn(s, '2026-12-23'), ['아침']);
+      await take(s, today, Slot.lunch);
+      await take(s, today, Slot.evening);
+      expect([s.data.allTaken(today), s.data.mark(today, today)], [false, DayMark.part]); // 건너뛴 것이 있다
+
+      await go(s, '2026-12-23', '08:00');
+      expect(slotsOn(s, '2026-12-23'), ['아침']);
+      expect(planAlarms(s.data, now).map((a) => (a.day, a.slot)).toList(), [('2026-12-23', Slot.morning)]);
+      final undo = await s.take('2026-12-23', s.data.doses('2026-12-23').single);
+      // 0개: 오늘 먹은 줄은 그대로, 남은 때(점심, 저녁)는 나오지 않고 알림도 없다.
+      expect(
+        [m(s).stock, slotsOn(s, '2026-12-23'), s.data.finishedMeds.single.name],
+        [
+          0,
+          ['아침'],
+          '감기약',
+        ],
+      );
+      expect(planAlarms(s.data, now), isEmpty);
+      // 그날 먹을 것을 다 먹었으니 도토리.
+      expect([s.data.allTaken('2026-12-23'), s.data.mark('2026-12-23', '2026-12-23')], [true, DayMark.full]);
+      // 마지막 복용을 되돌리면 원래대로.
+      await undo();
+      expect(
+        [m(s).stock, slotsOn(s, '2026-12-23'), s.data.finishedMeds],
+        [
+          10,
+          ['아침'],
+          isEmpty,
+        ],
+      );
+      expect(s.data.doses('2026-12-23').single.pending, isTrue);
+    });
+
+    test('약이 남았는데 안 먹은 날은 놓침이고 끝이 밀린다. 다 떨어진 뒤의 날들은 며칠 뒤에 열어도 놓침이 아니다', () async {
+      now = at(today, '08:00');
+      final s = await open(slots: [Slot.morning], stock: 2);
+      await take(s, today, Slot.morning);
+      // 23일은 안 먹고 지나갔다: 약이 남아 있었으니 놓침이고, 끝은 24일로 밀린다.
+      await go(s, '2026-12-24', '08:00');
+      expect(s.data.mark('2026-12-23', s.today), DayMark.missed);
+      expect(
+        [slotsOn(s, '2026-12-24'), slotsOn(s, '2026-12-25')],
+        [
+          ['아침'],
+          isEmpty,
+        ],
+      );
+      await take(s, '2026-12-24', Slot.morning);
+      expect(m(s).out, isTrue);
+
+      // 앱을 일주일 안 열었다: 다 떨어진 뒤의 날들은 먹을 약이 없던 날이다.
+      await go(s, '2026-12-31', '08:00');
+      for (final day in ['2026-12-25', '2026-12-28', '2026-12-30', '2026-12-31']) {
+        expect([s.data.doses(day), s.data.mark(day, s.today)], [isEmpty, DayMark.none], reason: day);
+      }
+      expect(s.data.mark('2026-12-23', s.today), DayMark.missed); // 그 전의 놓침은 그대로
+      final month = s.data.month(2026, 12, s.today);
+      expect([month.total, month.taken, month.acorns], [3, 2, 2]); // 22, 23, 24일만 센다
+      expect(planAlarms(s.data, now), isEmpty);
+
+      // 며칠 뒤에 채우면 그날부터 다시 시작하고, 그 사이는 세지 않는다.
+      final undo = await s.refill(m(s), 20);
+      expect(
+        [slotsOn(s, '2026-12-31'), slotsOn(s, '2027-01-01'), slotsOn(s, '2027-01-02')],
+        [
+          ['아침'],
+          ['아침'],
+          isEmpty,
+        ],
+      );
+      for (final day in ['2026-12-25', '2026-12-28', '2026-12-30']) {
+        expect([s.data.doses(day), s.data.mark(day, s.today)], [isEmpty, DayMark.none], reason: day);
+      }
+      expect(s.data.mark('2026-12-23', s.today), DayMark.missed);
+      expect(s.data.doses('2026-12-24').single.taken, isTrue);
+      expect(planAlarms(s.data, now).map((a) => a.day).toSet(), {'2026-12-31', '2027-01-01'});
+      // 앱을 다시 열어도 같다.
+      final again = await Store.open(repo, FakeAlarms(), clock: () => now);
+      expect(again.data.doses('2026-12-28'), isEmpty);
+      expect(again.data.doses('2026-12-31'), hasLength(1));
+      // 채우기를 되돌리면 다시 다 먹은 상태로.
+      await undo();
+      expect([m(s).stock, s.data.doses('2026-12-31'), s.data.doses('2026-12-28')], [0, isEmpty, isEmpty]);
+      expect(s.data.finishedMeds, hasLength(1));
+    });
+
+    test('월·수·금 약과 내일 시작하는 약', () async {
+      now = at(today, '08:00'); // 화요일
+      final mwfMed = await open(slots: [Slot.morning], stock: 3, days: mwf);
+      // 수, 금, 다음 월.
+      expect(mwfMed.data.supply(m(mwfMed), today).textFor(finite: true), '12월 28일까지 먹고 끝나요 (3일분)');
+      for (final (day, n) in [
+        (today, 0),
+        ('2026-12-23', 1),
+        ('2026-12-24', 0),
+        ('2026-12-25', 1),
+        ('2026-12-28', 1),
+        ('2026-12-30', 0),
+      ]) {
+        expect(mwfMed.data.doses(day), hasLength(n), reason: day);
+      }
+      final later = await open(slots: [Slot.morning, Slot.evening], stock: 3, start: '2026-12-23');
+      expect(later.data.supply(m(later), today).textFor(finite: true), '12월 24일 아침까지 먹고 끝나요');
+      expect(
+        [slotsOn(later, today), slotsOn(later, '2026-12-23'), slotsOn(later, '2026-12-24')],
+        [
+          isEmpty,
+          ['아침', '저녁'],
+          ['아침'],
+        ],
+      );
+      expect(slotsOn(later, '2026-12-25'), isEmpty);
+    });
+
+    test('알림의 "모두 먹었어요"로 마지막을 먹어도 같다. 다 먹었다는 안내는 한 번만 적어 둔다', () async {
+      now = at(today, '08:00');
+      final s = await open(slots: [Slot.morning], stock: 1);
+      await applyAlarmAction(repo, actionTakeAll, (day: today, slot: Slot.morning), at(today, '09:01'));
+      await go(s, today, '09:02');
+      expect([m(s).stock, s.data.finishedMeds.single.id, s.data.doneAsked], [0, m(s).id, isEmpty]);
+      await s.markDoneAsked(m(s).id);
+      final again = await Store.open(repo, FakeAlarms(), clock: () => now);
+      expect(again.data.doneAsked, {m(s).id});
+      // 채우면 다음에 다 먹었을 때 다시 안내할 수 있게 지운다.
+      await s.refill(m(s), 10);
+      expect([s.data.doneAsked, s.data.finishedMeds], [isEmpty, isEmpty]);
+    });
+
+    test('계속 먹기와 서로 바꿀 수 있고, 종류를 바꾸거나 다시 먹을 때 이어진다', () async {
+      now = at(today, '08:00');
+      final s = await open(slots: [Slot.morning], stock: 2);
+      final old = m(s);
+      await s.saveMed(
+        old,
+        name: old.name,
+        dose: 10,
+        unit: '포',
+        meal: '식후',
+        stock: 20,
+        slots: old.slots,
+        kind: MedKind.supplement,
+        finite: true,
+      );
+      expect([m(s).finite, m(s).kind], [true, MedKind.supplement]);
+      await s.saveMed(m(s), name: old.name, dose: 10, unit: '포', meal: '식후', stock: 20, slots: old.slots);
+      expect([m(s).finite, s.data.doses('2026-12-30')], [false, hasLength(1)]);
+      await s.saveMed(m(s), name: old.name, dose: 10, unit: '포', meal: '식후', stock: 20, slots: old.slots, finite: true);
+      await s.stopMed(m(s));
+      final past = s.data.pastMeds.single;
+      await s.reviveMed(
+        past,
+        kind: past.kind,
+        name: past.name,
+        dose: 10,
+        unit: '포',
+        meal: '식후',
+        stock: 10,
+        slots: past.slots,
+        days: everyDay,
+        gap: 0,
+        finite: past.finite,
+      );
+      expect([m(s).finite, s.data.doses('2026-12-23')], [true, isEmpty]);
+    });
+
+    test('버전 4 파일을 열면 전에 담은 약은 모두 계속 먹는 약이다', () async {
+      final dir = await Directory.systemTemp.createTemp('meditory');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/old.db';
+      await File('test/fixtures/meditory_v4.db').copy(path);
+      now = at(today, '10:00');
+      final s = await Store.open(
+        await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate),
+        FakeAlarms(),
+        clock: () => now,
+      );
+      expect([s.data.meds.length, s.data.meds.any((x) => x.finite), s.data.doneAsked], [6, false, isEmpty]);
+      expect(s.data.doses('2027-06-01'), isNotEmpty);
+      final first = s.data.meds.first;
+      await s.saveMed(
+        first,
+        name: first.name,
+        dose: first.dose,
+        unit: first.unit,
+        meal: first.meal,
+        stock: first.stock,
+        slots: first.slots,
+        finite: true,
+      );
+      expect(s.data.meds.first.finite, isTrue);
+    });
+  });
+
   group('약 채우기', () {
     test('0개에서 채우면 같은 약을 그대로 이어서 쓴다. 지난 기록과 먹는 때는 그대로', () async {
       var now = at(today, '09:12');

@@ -160,7 +160,7 @@ class DoseRow extends StatelessWidget {
                     ],
                   ),
                 // 약이 다 떨어졌어도 체크는 막지 않는다. 채우는 길만 짧게 보여 준다.
-                if (log == null && m.out && m.active)
+                if (log == null && m.out && m.active && !m.finite)
                   Row(
                     children: [
                       Expanded(

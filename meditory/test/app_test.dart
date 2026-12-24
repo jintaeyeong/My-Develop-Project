@@ -3020,6 +3020,204 @@ void main() {
     expect(find.text(text), findsOneWidget);
   });
 
+  group('남은 약까지만 먹는 약', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    const ask = '다 드셨네요!\n지난 약으로 옮길까요?';
+    Future<void> addFinite(Store store, {int stock = 10, List<Slot> slots = const [Slot.morning]}) =>
+        store.saveMed(null, name: '감기약', dose: 10, unit: '포', meal: '식후', stock: stock, slots: slots, finite: true);
+
+    for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+      testWidgets('약 등록: "먹는 기간"을 고르면 문구가 바뀌고, 약통 카드는 곧 떨어져도 경고하지 않는다 (크게 보기 $big, 폭 $width)', (tester) async {
+        final store = await start(tester, names: [], big: big, width: width);
+        await tap(tester, find.text('+ 첫 약 담기'));
+        await tester.enterText(find.byType(TextField).first, '감기약');
+        for (final slot in ['아침', '점심', '저녁']) {
+          await tap(tester, find.text(slot));
+        }
+        await typeStock(tester, '5');
+        // 처음에는 계속 먹기. 지금 남은 양과 언제까지 문구 바로 아래, 접히지 않는 곳에 있다.
+        expect(find.text('먹는 기간'), findsOneWidget);
+        expect(find.text('12월 23일 점심까지 먹을 수 있어요'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('먹는 기간')).dy,
+          inExclusiveRange(
+            tester.getTopLeft(find.byKey(const Key('stock'))).dy,
+            tester.getTopLeft(find.text('먹는 요일 · 시작하는 날 · 식사')).dy,
+          ),
+        );
+        for (final t in ['계속 먹기', '남은 약까지만']) {
+          final p = tester.renderObject<RenderParagraph>(
+            find.descendant(of: find.text(t), matching: find.byType(RichText)),
+          );
+          expect((p.didExceedMaxLines, p.maxLines), (false, null), reason: t);
+        }
+        await tap(tester, find.text('남은 약까지만'));
+        expect(find.text('12월 23일 점심까지 먹고 끝나요'), findsOneWidget);
+        expect(find.textContaining('먹을 수 있어요'), findsNothing);
+        // 비상약에는 없다. 돌아오면 고른 것이 그대로다.
+        await tap(tester, find.text('비상약'));
+        expect(find.text('먹는 기간'), findsNothing);
+        await tap(tester, find.text('평소 먹는 약'));
+        expect(find.text('12월 23일 점심까지 먹고 끝나요'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('저장하기'));
+        await tester.pumpAndSettle();
+        expect(store.data.meds.single.finite, isTrue);
+        // 하나 더 추가는 계속 먹기로 돌아간다.
+        await tester.tap(find.text('하나 더 추가'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, '혈압약');
+        await typeStock(tester, '30');
+        expect(find.textContaining('먹을 수 있어요'), findsOneWidget);
+        await tester.tap(find.text('저장하기'));
+        await tester.pumpAndSettle();
+        await done(tester);
+        if (find.text('나중에 할게요').evaluate().isNotEmpty) {
+          await tester.tap(find.text('나중에 할게요'));
+          await tester.pumpAndSettle();
+        }
+        expect(store.data.meds.last.finite, isFalse);
+
+        // 오늘: 떨어진 뒤의 앞날에는 감기약이 나오지 않고, 모자람 표시도 없다.
+        await tester.tap(find.text('24'));
+        await tester.pumpAndSettle();
+        expect((find.text('감기약').evaluate().length, find.text('이때는 약이 모자라요').evaluate().length), (0, 0));
+        expect(find.text('혈압약'), findsNWidgets(3));
+
+        // 약통 카드: 이틀이면 끝나지만 정상이라 경고와 채우기 강조가 없다.
+        await tap(tester, find.text('약통'));
+        expect(find.text('12월 23일 점심까지 먹고 끝나요'), findsOneWidget);
+        expect((find.text('곧 떨어져요').evaluate().length, find.text('약 채우기').evaluate().length), (0, 0));
+        // 수정 화면의 채우기는 그대로 있다.
+        await tap(tester, find.text('감기약'));
+        expect(find.text('+ 채우기'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('마지막 것을 먹으면 되돌리기 안내가 끝난 뒤에 한 번 묻는다. 나중에를 고르면 옮기기와 채우기가 남는다 (크게 보기 $big, 폭 $width)', (tester) async {
+        final store = await start(tester, names: [], big: big, width: width);
+        await addFinite(store);
+        await tester.pumpAndSettle();
+        Med m() => store.data.meds.single;
+
+        // 마지막 복용의 5초 되돌리기는 안내와 겹치지 않는다. 되돌리면 묻지 않는다.
+        await tap(tester, find.bySemanticsLabel('감기약 복용'));
+        expect((m().stock, find.text(ask).evaluate().length, find.text('되돌리기').evaluate().length), (0, 0, 1));
+        await tester.pump(const Duration(seconds: 3));
+        expect(find.text(ask), findsNothing);
+        await tester.tap(find.text('되돌리기'));
+        await tester.pumpAndSettle();
+        expect(m().stock, 10);
+        await tester.pump(const Duration(seconds: 7));
+        await tester.pumpAndSettle();
+        expect((find.text(ask).evaluate().length, store.data.doneAsked.length), (0, 0));
+
+        // 다시 먹고 기다리면 한 번 묻는다.
+        await tap(tester, find.bySemanticsLabel('감기약 복용'));
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+        expect(find.text(ask), findsOneWidget);
+        expect(find.widgetWithText(WideButton, '지난 약으로 옮기기'), findsOneWidget);
+        expect((find.text('약 채우기').evaluate().length, find.text('나중에').evaluate().length), (2, 1)); // 뒤의 카드와 창
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('나중에'));
+        await tester.pumpAndSettle();
+        // 저절로 옮기지 않는다. 오늘 화면에 "다 드셨어요"와 두 가지 길이 남는다. 도토리도 받았다.
+        expect((m().active, store.data.allTaken(today)), (true, true));
+        expect(find.text('다 드셨어요'), findsOneWidget);
+        expect(find.bySemanticsLabel('감기약 지난 약으로 옮기기'), findsOneWidget);
+        expect(find.bySemanticsLabel('감기약 약 채우기'), findsOneWidget);
+        expect(find.text('약이 다 떨어졌어요'), findsNothing);
+        expect(tester.takeException(), isNull);
+        // 다시 묻지 않는다.
+        await tester.pump(const Duration(seconds: 7));
+        await tester.pumpAndSettle();
+        expect(find.text(ask), findsNothing);
+
+        // 약통 카드에도 남는다. 채우면 사라지고 다시 먹을 약에 나온다.
+        await tap(tester, find.text('약통'));
+        expect(find.text('다 드셨어요'), findsOneWidget);
+        expect(find.text('곧 떨어져요'), findsNothing);
+        await tap(tester, find.bySemanticsLabel('감기약 약 채우기'));
+        await tester.enterText(find.byKey(const Key('refill')), '2');
+        await tester.pump();
+        await tester.tap(find.text('채우기').last);
+        await tester.pumpAndSettle();
+        expect((m().stock, find.text('다 드셨어요').evaluate().length), (20, 0));
+        // 오늘 것은 이미 먹었으니 내일과 모레.
+        expect(find.text('12월 24일까지 먹고 끝나요 (2일분)'), findsOneWidget);
+        // 채우기를 되돌리면 다시 다 먹은 상태이고, 이미 한 번 물었으니 또 묻지 않는다.
+        await tester.tap(find.text('되돌리기'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 7));
+        await tester.pumpAndSettle();
+        expect((m().stock, find.text('다 드셨어요').evaluate().length, find.text(ask).evaluate().length), (0, 1, 0));
+
+        // 옮기기: 지난 약으로 가고 되돌릴 수 있다.
+        await tap(tester, find.bySemanticsLabel('감기약 지난 약으로 옮기기'));
+        expect(find.text('감기약 지난 약으로 옮겼어요'), findsOneWidget);
+        expect((store.data.pastMeds.single.name, find.text('지난 약 1개').evaluate().length), ('감기약', 1));
+      });
+    }
+
+    testWidgets('안내에서 바로 옮기거나 채울 수 있다', (tester) async {
+      final store = await start(tester, names: []);
+      await addFinite(store);
+      await tester.pumpAndSettle();
+      await tap(tester, find.bySemanticsLabel('감기약 복용'));
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('약 채우기').last);
+      await tester.pumpAndSettle();
+      expect(find.text('새로 받은 양'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('refill')), '3');
+      await tester.pump();
+      await tester.tap(find.text('채우기').last);
+      await tester.pumpAndSettle();
+      expect((store.data.meds.single.stock, store.data.finishedMeds.length, store.data.doneAsked.length), (30, 0, 0));
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // 다음 날들에 다 먹으면 다시 묻고, 거기서 옮길 수 있다.
+      for (final day in ['2026-12-23', '2026-12-24', '2026-12-25']) {
+        await store.take(day, Dose(store.data.meds.single, Slot.morning, null), time: '09:00');
+      }
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(find.text(ask), findsOneWidget);
+      await tester.tap(find.widgetWithText(WideButton, '지난 약으로 옮기기'));
+      await tester.pumpAndSettle();
+      expect(find.text('감기약 지난 약으로 옮겼어요'), findsOneWidget);
+      expect((store.data.pastMeds.length, store.data.activeMeds.length), (1, 0));
+    });
+
+    testWidgets('알림의 "모두 먹었어요"로 마지막을 먹었으면 다음에 앱을 열 때 묻는다', (tester) async {
+      final repo = await memoryRepo();
+      DateTime now() => at(today, '09:12');
+      final first = await Store.open(repo, FakeAlarms(), clock: now);
+      await first.finishOnboarding();
+      await addFinite(first);
+      await applyAlarmAction(repo, actionTakeAll, (day: today, slot: Slot.morning), now());
+      final store = await Store.open(repo, FakeAlarms(), clock: now);
+      tester.view
+        ..physicalSize = const Size(1080, 2280)
+        ..devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MeditoryApp(store: store));
+      await tester.pumpAndSettle();
+      expect(find.text(ask), findsOneWidget);
+      await tester.tap(find.text('나중에'));
+      await tester.pumpAndSettle();
+      expect((store.data.doneAsked.length, find.text('다 드셨어요').evaluate().length), (1, 1));
+    });
+  });
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);

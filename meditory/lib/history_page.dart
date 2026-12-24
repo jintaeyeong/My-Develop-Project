@@ -303,7 +303,7 @@ class _HistoryPageState extends State<HistoryPage> {
             d,
             key: ValueKey(('planned', day, d.med.id, d.slot)),
             desc: '${d.slot.label} ${data.slotText(d.slot)} · ${d.med.doseText}',
-            short: !data.supply(d.med, today).covers(day, d.slot),
+            short: !d.med.finite && !data.supply(d.med, today).covers(day, d.slot),
           )
         else
           DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot)), showSlot: true),

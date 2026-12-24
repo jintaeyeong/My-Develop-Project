@@ -90,7 +90,9 @@ class _MedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Sz.of(context);
     final store = StoreScope.of(context), supply = store.data.supply(med, store.today);
-    final color = supply.low ? C.orange : C.chestnut;
+    // 남은 약까지만 먹는 약은 곧 떨어지는 것이 정상이라 경고하지 않는다. 다 먹으면 옮기거나 채우게 한다.
+    final low = supply.low && !med.finite, done = med.finite && med.out;
+    final color = low ? C.orange : C.chestnut;
     final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: C.orangeSoft, borderRadius: BorderRadius.circular(99)),
@@ -120,11 +122,11 @@ class _MedCard extends StatelessWidget {
                           '${med.perDayText} · ${med.slots.map((x) => x.label).join(', ')} · ${med.doseText}',
                           style: ts(s.desc, color: C.sub),
                         ),
-                        if (supply.low && s.big) Padding(padding: const EdgeInsets.only(top: 4), child: badge),
+                        if (low && s.big) Padding(padding: const EdgeInsets.only(top: 4), child: badge),
                       ],
                     ),
                   ),
-                  if (supply.low && !s.big) badge,
+                  if (low && !s.big) badge,
                   const Icon(Icons.chevron_right, color: C.faint),
                 ],
               ),
@@ -134,8 +136,10 @@ class _MedCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       med.startDay.compareTo(store.today) > 0
-                          ? '${shortDate(med.startDay)}부터 · ${supply.text}'
-                          : supply.text,
+                          ? '${shortDate(med.startDay)}부터 · ${supply.textFor(finite: med.finite)}'
+                          : done
+                          ? '다 드셨어요'
+                          : supply.textFor(finite: med.finite),
                       style: ts(s.desc, color: C.sub),
                     ),
                   ),
@@ -154,7 +158,10 @@ class _MedCard extends StatelessWidget {
                 ),
               ),
               // 곧 떨어지거나 다 떨어졌으면 새로 받은 양을 바로 더할 수 있게 한다.
-              if (supply.low) Align(alignment: Alignment.centerRight, child: RefillButton(med)),
+              if (done)
+                DoneActions(med)
+              else if (low)
+                Align(alignment: Alignment.centerRight, child: RefillButton(med)),
             ],
           ),
         ),

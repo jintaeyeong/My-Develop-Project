@@ -110,6 +110,9 @@ class _MedFormState extends State<MedForm> {
   Med? get _base => _converting ? null : widget.med;
   late int _gap = widget.med?.gap ?? 0;
 
+  /// 남은 약까지만 먹는 약인지(평소 먹는 약과 영양제만). 처음에는 계속 먹기.
+  late bool _finite = widget.med?.finite ?? false;
+
   /// 처방받은 곳(선택). 종류를 바꾸거나 다시 먹을 때 이어지고, 하나 더 추가할 때는 비운다.
   late final _place = TextEditingController(text: widget.med?.place);
   late Set<Slot> _slots = {...?widget.med?.slots};
@@ -140,6 +143,7 @@ class _MedFormState extends State<MedForm> {
     _meal,
     _gap,
     _place.text.trim(),
+    _finite,
   ].join('|');
 
   bool get _dirty => _snapshot() != _initial;
@@ -290,6 +294,7 @@ class _MedFormState extends State<MedForm> {
       _start = null;
       _meal = '식후';
       _gap = 0;
+      _finite = false;
       _more = false;
       _editTimes = false;
       _saving = false;
@@ -422,6 +427,7 @@ class _MedFormState extends State<MedForm> {
         days: _dayList,
         gap: _gap,
         place: _place.text.trim(),
+        finite: _finite,
       );
       toast('$name 약통으로 돌아왔어요', null);
       if (nav.mounted) nav.pop(true);
@@ -453,6 +459,7 @@ class _MedFormState extends State<MedForm> {
         start: _start,
         gap: _gap,
         place: _place.text.trim(),
+        finite: _finite,
       );
       toast('$name ${_kind.into} 바꿨어요', undo);
       if (nav.mounted) nav.pop();
@@ -486,6 +493,7 @@ class _MedFormState extends State<MedForm> {
         med,
         kind: _kind,
         place: _place.text.trim(),
+        finite: _finite,
         name: name,
         dose: _dose,
         unit: _unit,
@@ -850,13 +858,14 @@ class _MedFormState extends State<MedForm> {
                                 children: [
                                   for (final part in [
                                     '하루 ${doseLabel(_dose * _slotList.length, _unit)}씩 ·',
-                                    supply.text,
+                                    supply.textFor(finite: _finite),
                                   ])
                                     Text(
                                       part,
                                       style: ts(
                                         s.big ? 17 : 14,
-                                        color: supply.low ? C.orange : C.chestnut,
+                                        // 남은 약까지만 먹는 약은 곧 떨어지는 것이 정상이라 경고색을 쓰지 않는다.
+                                        color: supply.low && !_finite ? C.orange : C.chestnut,
                                         weight: FontWeight.w500,
                                       ),
                                     ),
@@ -865,6 +874,14 @@ class _MedFormState extends State<MedForm> {
                             ),
                           ),
                         if (!_rescue) ...[
+                          // 받은 만큼만 먹고 끝나는 약(감기약 등)은 약이 떨어지는 때까지만 먹을 약에 나온다.
+                          label('먹는 기간'),
+                          _Options(
+                            children: [
+                              ChoiceBox(text: '계속 먹기', on: !_finite, onTap: () => setState(() => _finite = false)),
+                              ChoiceBox(text: '남은 약까지만', on: _finite, onTap: () => setState(() => _finite = true)),
+                            ],
+                          ),
                           const SizedBox(height: 14),
                           // 자주 안 바꾸는 칸은 한 줄 요약으로 접어 둔다. 누르면 펼쳐진다.
                           Tap(

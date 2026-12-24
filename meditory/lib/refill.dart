@@ -197,3 +197,94 @@ class RefillButton extends StatelessWidget {
     );
   }
 }
+
+/// 지난 약으로 옮기고, 어디로 갔는지와 되돌리기를 알려 준다.
+Future<void> moveToPast(BuildContext context, Med med) async {
+  final store = StoreScope.of(context), toast = toaster(context);
+  final undo = await store.stopMed(med);
+  toast('${med.name} 지난 약으로 옮겼어요', undo);
+}
+
+/// 남은 약까지만 먹는 약을 다 먹은 뒤의 두 가지 길: 지난 약으로 옮기기, 약 채우기.
+class DoneActions extends StatelessWidget {
+  const DoneActions(this.med, {super.key});
+  final Med med;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerRight,
+    child: Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        TextTap(
+          '지난 약으로 옮기기',
+          label: '${med.name} 지난 약으로 옮기기',
+          size: Sz.of(context).big ? 16 : 13,
+          onTap: () => moveToPast(context, med),
+        ),
+        RefillButton(med),
+      ],
+    ),
+  );
+}
+
+/// 마지막 것을 먹은 뒤 한 번 묻는다. 저절로 옮기지는 않는다.
+Future<void> askDone(BuildContext context, Med med) async {
+  final s = Sz.of(context);
+  final choice = await showDialog<String>(
+    context: context,
+    barrierColor: const Color(0x804A2F1D),
+    builder: (context) => Dialog(
+      backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.all(20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      constraints: BoxConstraints(
+        minWidth: s.dialogWidth,
+        maxWidth: s.dialogWidth * MediaQuery.textScalerOf(context).scale(10) / 10,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(14, 16, 14, 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '다 드셨네요!\n지난 약으로 옮길까요?',
+              textAlign: TextAlign.center,
+              style: ts(s.dialogTitle, weight: bold),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              med.name,
+              textAlign: TextAlign.center,
+              style: ts(s.dialogName, weight: bold),
+            ),
+            Text(
+              '먹은 기록은 그대로 남아요.\n더 받으셨으면 채울 수 있어요.',
+              textAlign: TextAlign.center,
+              style: ts(s.dialogText, color: C.sub, height: 1.5),
+            ),
+            const SizedBox(height: 10),
+            WideButton(
+              '지난 약으로 옮기기',
+              height: s.big ? 44 : 42,
+              size: s.dialogButton,
+              onTap: () => Navigator.pop(context, 'move'),
+            ),
+            TextTap(
+              '약 채우기',
+              color: C.orange,
+              weight: bold,
+              size: s.dialogButton - 1,
+              onTap: () => Navigator.pop(context, 'refill'),
+            ),
+            TextTap('나중에', size: s.dialogButton - 1, onTap: () => Navigator.pop(context)),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (!context.mounted) return;
+  if (choice == 'move') await moveToPast(context, med);
+  if (choice == 'refill' && context.mounted) await refillMed(context, med);
+}

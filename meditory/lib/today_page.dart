@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'dose_row.dart';
 import 'med_form.dart';
 import 'model.dart';
+import 'refill.dart';
 import 'rescue_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -125,6 +126,31 @@ class TodayPage extends StatelessWidget {
             style: ts(s.big ? 17 : 14, color: C.sub, height: 1.5),
           ),
         ],
+        // 남은 약까지만 먹는 약을 다 먹었으면, 지난 약으로 옮기거나 채울 수 있게 남겨 둔다(저절로 옮기지 않는다).
+        if (isToday)
+          for (final m in data.finishedMeds)
+            Padding(
+              key: ValueKey(('done', m.id)),
+              padding: const EdgeInsets.only(top: 11),
+              child: SoftCard(
+                padding: const EdgeInsets.fromLTRB(14, 8, 12, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        PillBadge(done: true, supplement: m.supplement),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TakenInfo(name: m.name, desc: '다 드셨어요'),
+                        ),
+                      ],
+                    ),
+                    DoneActions(m),
+                  ],
+                ),
+              ),
+            ),
         for (final g in sorted) ...[
           SectionTitle(g.slot.label, note: '${data.slotText(g.slot)}${g.slot == next ? ' · 다음 복용' : ''}'),
           for (final d in g.items)
@@ -134,7 +160,7 @@ class TodayPage extends StatelessWidget {
                 d,
                 key: ValueKey(('planned', day, d.med.id, d.slot)),
                 desc: '${d.med.supplement ? '영양제 · ' : ''}${d.med.perDayText} · ${d.med.doseText} · ${d.med.meal}',
-                short: !data.supply(d.med, today).covers(day, d.slot),
+                short: !d.med.finite && !data.supply(d.med, today).covers(day, d.slot),
               )
             else
               DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
