@@ -482,13 +482,13 @@ class CapPage extends StatelessWidget {
               ),
             ],
           ),
-          // 내려서 볼 때도 시계와 배터리가 또렷하게.
+          // 내려서 볼 때도 시계와 배터리가 또렷하게. 머리글과 같은 무늬를 덧댄다.
           Positioned(
             top: 0,
             left: 0,
             right: 0,
             height: top,
-            child: const ColoredBox(color: C.chestnut),
+            child: const CustomPaint(painter: _CapPainter(rounded: false)),
           ),
         ],
       ),
@@ -496,29 +496,37 @@ class CapPage extends StatelessWidget {
   }
 }
 
+/// 도토리 모자: 밤색 바탕에 은은한 격자무늬. 무늬는 왼쪽 끝부터 오른쪽 끝까지 고르게 깔린다.
 class _CapPainter extends CustomPainter {
-  const _CapPainter();
+  const _CapPainter({this.rounded = true});
+
+  /// 아래쪽을 둥글게 자를지. 상태 표시줄 뒤에 덧대는 띠는 자르지 않는다.
+  final bool rounded;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final r = Radius.elliptical(size.width / 2, 26);
-    canvas.clipRRect(RRect.fromRectAndCorners(Offset.zero & size, bottomLeft: r, bottomRight: r));
+    if (rounded) {
+      final r = Radius.elliptical(size.width / 2, 26);
+      canvas.clipRRect(RRect.fromRectAndCorners(Offset.zero & size, bottomLeft: r, bottomRight: r));
+    } else {
+      canvas.clipRect(Offset.zero & size);
+    }
     canvas.drawRect(Offset.zero & size, Paint()..color = C.chestnut);
-    // 격자무늬는 글자가 놓이는 왼쪽에서는 안 보이고 오른쪽으로 갈수록 옅게 나타난다.
+    // 글자가 또렷하게 읽히도록 아주 옅게 긋는다.
     final p = Paint()
-      ..strokeWidth = 2
-      ..shader = const LinearGradient(
-        colors: [Color(0x00FFFFFF), Color(0x1FFFFFFF)],
-        stops: [.45, .85],
-      ).createShader(Offset.zero & size);
-    for (var x = -size.height; x < size.width + size.height; x += 22 * math.sqrt2) {
-      canvas.drawLine(Offset(x, 0), Offset(x + size.height, size.height), p);
-      canvas.drawLine(Offset(x, 0), Offset(x - size.height, size.height), p);
+      ..color = const Color(0x14FFFFFF)
+      ..strokeWidth = 2;
+    // 줄의 자리는 높이와 상관없이 같아야, 덧댄 띠와 머리글의 무늬가 이어진다.
+    const step = 22 * math.sqrt2;
+    final h = size.height;
+    for (var x = -(h / step).ceil() * step; x < size.width + h; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x + h, h), p);
+      canvas.drawLine(Offset(x, 0), Offset(x - h, h), p);
     }
   }
 
   @override
-  bool shouldRepaint(_CapPainter old) => false;
+  bool shouldRepaint(_CapPainter old) => old.rounded != rounded;
 }
 
 /// 자식 셋: 배경, 머리글, 카드. 배경은 카드 위쪽 [overlap]만큼까지 내려온다.

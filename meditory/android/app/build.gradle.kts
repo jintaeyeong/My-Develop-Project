@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -29,11 +31,24 @@ android {
         versionName = flutter.versionName
     }
 
+    // 출시용 서명 키는 저장소 밖에 둔다. 키 정보 파일의 위치를 MEDITORY_KEY_PROPERTIES로 알려 주면
+    // 그 키로 서명하고, 없으면 확인용으로 디버그 키를 쓴다(README 참고).
+    val keyFile = System.getenv("MEDITORY_KEY_PROPERTIES")?.let { file(it) }?.takeIf { it.isFile }
+    if (keyFile != null) {
+        val keys = Properties().apply { keyFile.inputStream().use { load(it) } }
+        signingConfigs {
+            create("release") {
+                storeFile = file(keys.getProperty("storeFile"))
+                storePassword = keys.getProperty("storePassword")
+                keyAlias = keys.getProperty("keyAlias")
+                keyPassword = keys.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (keyFile != null) "release" else "debug")
         }
     }
 }

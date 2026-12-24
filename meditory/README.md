@@ -2,19 +2,45 @@
 
 약 복용 기록 앱 (Flutter, 안드로이드·iOS). 기록은 폰 안에만 저장한다.
 
+## 처음 받아서 빌드하기
+
+필요한 것: Flutter 3.50.4 stable(Dart 3.14.4), Android Studio(Android SDK 37, JDK 17 이상). iOS는 Xcode도 필요하다.
+
 ```sh
+git clone https://github.com/jintaeyeong/My-Develop-Project.git
+cd My-Develop-Project/meditory
 flutter pub get
 flutter analyze && flutter test
-flutter build apk --debug
+flutter build apk --debug          # build/app/outputs/flutter-apk/app-debug.apk
+flutter build ios --simulator      # 서명 없이 시뮬레이터용
 ```
+
+디버그 APK에는 만든 컴퓨터의 폴더 경로가 많이 들어 있으니 밖으로 내보내지 않는다.
 
 ## 내보낼 빌드
 
-프로젝트 폴더에서 그냥 `flutter build apk --release` 하면 그 폴더의 전체 경로(컴퓨터 사용자 이름 포함)가 앱 안에 남는다. `--obfuscate`로도 안 지워진다. 아래 스크립트는 사용자 이름이 없는 임시 폴더에 복사해서 빌드하고, 다 된 APK에 경로가 남았는지 검사한다. 서명 키는 저장소에 두지 않는다.
+프로젝트 폴더에서 그냥 `flutter build apk --release` 하면 그 폴더의 전체 경로(컴퓨터 사용자 이름 포함)가 앱 안에 남는다. `--obfuscate`로도 안 지워진다. 아래 스크립트는 사용자 이름이 없는 임시 폴더에 복사해서 빌드하고, 다 된 APK에 경로가 남았는지 검사한다.
 
 ```sh
 tool/build_release.sh   # 결과: build/release/meditory-release.apk
 ```
+
+### 출시용 서명 키
+
+키와 비밀번호는 저장소에 넣지 않는다. 저장소 밖(예: 홈 폴더 아래)에 키 파일과 아래 내용의 `key.properties`를 두고, 그 위치를 환경 변수로 알려 준다. 알려 주지 않으면 디버그 키로 서명되어 스토어에 올릴 수 없다.
+
+```properties
+storeFile=/키를/둔/폴더/upload-keystore.jks
+storePassword=...
+keyAlias=upload
+keyPassword=...
+```
+
+```sh
+MEDITORY_KEY_PROPERTIES=/키를/둔/폴더/key.properties tool/build_release.sh
+```
+
+키 만드는 법은 Flutter 문서의 "Build and release an Android app"을 따른다. 키를 잃어버리면 같은 앱으로 업데이트를 올릴 수 없으니 따로 보관한다.
 
 | 파일 | 하는 일 |
 | --- | --- |
