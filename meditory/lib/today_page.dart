@@ -57,28 +57,13 @@ class TodayPage extends StatelessWidget {
       // 가장 긴 날짜 기준으로 버튼 자리를 정해, 날짜에 따라 오르내리지 않게 한다.
       longestTitle: '12월 27일 일요일',
       actions: [
-        // 앞날을 볼 때는 비상약을 기록할 일이 없어 숨긴다. 자리는 남겨 두어 옆 버튼이 움직이지 않는다.
+        // 앞날을 볼 때는 비상약을 기록할 일이 없어 숨긴다. 자리는 남겨 두어 머리글 높이가 그대로다.
         Visibility(
           visible: !future,
           maintainSize: true,
           maintainAnimation: true,
           maintainState: true,
-          child: _HeaderButton(
-            '비상약',
-            label: '비상약 기록하기',
-            icon: const KitIcon(size: 16),
-            color: C.violet,
-            fill: C.violetSoft,
-            onTap: () => showRescueSheet(context),
-          ),
-        ),
-        _HeaderButton(
-          '약 추가',
-          label: '약 추가',
-          icon: Icon(Icons.add, size: s.big ? 20 : 18, color: C.chestnut),
-          color: C.chestnut,
-          fill: C.kernel,
-          onTap: () => MedForm.open(context),
+          child: _RescueButton(onTap: () => showRescueSheet(context)),
         ),
       ],
       card: SoftCard(
@@ -123,6 +108,15 @@ class TodayPage extends StatelessWidget {
         if (rescues.isNotEmpty) ...[
           SectionTitle('${isToday ? '오늘' : '이날'} 먹은 비상약'),
           for (final r in rescues) RescueRow(r, key: ValueKey(('rescue', r.id))),
+        ],
+        // 비상약만 있을 때: 화면이 비어 보이지 않게, 평소 약을 넣는 곳을 알려 준다.
+        if (data.activeMeds.isEmpty && !future) ...[
+          const SizedBox(height: 28),
+          Text(
+            '평소 먹는 약은 아래 "내 약"에서\n추가할 수 있어요',
+            textAlign: TextAlign.center,
+            style: ts(s.big ? 17 : 14, color: C.sub, height: 1.5),
+          ),
         ],
         for (final g in sorted) ...[
           SectionTitle(g.slot.label, note: '${data.slotText(g.slot)}${g.slot == next ? ' · 다음 복용' : ''}'),
@@ -293,41 +287,31 @@ class _Empty extends StatelessWidget {
   }
 }
 
-/// 머리글의 알약 모양 버튼(비상약, 약 추가). 둘의 높이와 모양이 같다.
-class _HeaderButton extends StatelessWidget {
-  const _HeaderButton(
-    this.text, {
-    required this.label,
-    required this.icon,
-    required this.color,
-    required this.fill,
-    required this.onTap,
-  });
-  final String text, label;
-  final Widget icon;
-  final Color color, fill;
+/// 머리글의 "비상약 복용" 버튼. 비상약 시트를 연다.
+class _RescueButton extends StatelessWidget {
+  const _RescueButton({required this.onTap});
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final s = Sz.of(context);
     return Tap(
-      label: label,
+      label: '비상약 먹은 것 기록하기',
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.only(left: 6),
         child: Container(
           constraints: BoxConstraints(minHeight: s.big ? 38 : 34),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(99)),
+          decoration: BoxDecoration(color: C.violetSoft, borderRadius: BorderRadius.circular(99)),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              icon,
+              const KitIcon(size: 16),
               const SizedBox(width: 4),
               Text(
-                text,
-                style: ts(s.big ? 16 : 13, color: color, weight: bold),
+                '비상약 복용',
+                style: ts(s.big ? 16 : 13, color: C.violet, weight: bold),
               ),
             ],
           ),

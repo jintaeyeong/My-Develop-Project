@@ -249,7 +249,11 @@ void main() {
     final alarms = store.alarms as FakeAlarms;
     Future<void> add(String name) async {
       final first = find.text('+ 첫 약 담기');
-      await tester.tap(first.evaluate().isNotEmpty ? first : find.bySemanticsLabel('약 추가'));
+      if (first.evaluate().isEmpty) {
+        await tester.tap(find.text('내 약'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(first.evaluate().isNotEmpty ? first : find.text('+ 평소 먹는 약 추가'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, name);
       await tester.tap(find.text('아침'));
@@ -519,7 +523,7 @@ void main() {
         await tester.pumpAndSettle();
         Med pill() => store.data.rescueMeds.single;
 
-        await tap(tester, find.bySemanticsLabel('비상약 기록하기'));
+        await tap(tester, find.bySemanticsLabel('비상약 먹은 것 기록하기'));
         expect(find.text('아직 먹은 기록이 없어요'), findsOneWidget);
         expect(find.textContaining('남은 4정', findRichText: true), findsOneWidget);
         // 이유 버튼의 글자는 칸의 가로세로 한가운데에 있다(고르기 전과 뒤 모두).
@@ -550,7 +554,7 @@ void main() {
         await waitToast(tester);
 
         now = at(today, '11:12');
-        await tap(tester, find.bySemanticsLabel('비상약 기록하기'));
+        await tap(tester, find.bySemanticsLabel('비상약 먹은 것 기록하기'));
         expect(find.text('마지막으로 먹은 때: 오늘 09:12'), findsOneWidget);
         expect(find.text('마지막으로 먹은 지 2시간 됐어요. 정한 간격은 4시간이에요'), findsOneWidget);
         expect(find.textContaining('곧 떨어져요', findRichText: true), findsOneWidget); // 3정 남음
@@ -593,7 +597,7 @@ void main() {
 
     testWidgets('등록한 비상약이 없으면 추가를 권하고, 누르면 비상약이 골라진 약 추가가 열린다', (tester) async {
       final store = await start(tester, names: ['비타민D']);
-      await tap(tester, find.bySemanticsLabel('비상약 기록하기'));
+      await tap(tester, find.bySemanticsLabel('비상약 먹은 것 기록하기'));
       expect(find.text('등록한 비상약이 없어요'), findsOneWidget);
       expect(find.text('지금 먹었어요'), findsNothing);
       await tap(tester, find.text('+ 비상약 추가하기'));
@@ -742,7 +746,7 @@ void main() {
       await store.takeRescue(store.data.rescueMeds.single, null, at: at(today, '07:00'));
       await tester.pumpAndSettle();
 
-      await tap(tester, find.bySemanticsLabel('비상약 기록하기'));
+      await tap(tester, find.bySemanticsLabel('비상약 먹은 것 기록하기'));
       expect(find.text('먹은 시간: 지금'), findsOneWidget);
       expect(find.textContaining('정한 간격은'), findsNothing); // 5시간 지남
       await tap(tester, find.text('바꾸기'));
@@ -1333,7 +1337,9 @@ void main() {
       final lock = FakeLock();
       final store = await start(tester, names: ['비타민D'], lock: lock, appLock: true);
       expect(find.text(locked), findsNothing); // 켠 화면에서는 안 잠김
-      await tester.tap(find.bySemanticsLabel('약 추가'));
+      await tester.tap(find.text('내 약'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('+ 평소 먹는 약 추가'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, '적던 약 이름');
       await tester.pumpAndSettle();
@@ -1360,6 +1366,8 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await tester.tap(find.text('나가기')); // 적던 게 있어서 묻는다
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('오늘'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('복용'));
       await tester.pumpAndSettle();
@@ -1422,50 +1430,95 @@ void main() {
     });
   });
 
-  for (final (big, width) in [(false, 360.0), (true, 360.0), (true, 320.0)]) {
-    testWidgets('오늘 머리글: 글자 있는 "약 추가" 버튼, 앞날에는 비상약 버튼을 숨긴다 (크게 보기 $big, 폭 $width)', (tester) async {
+  // 시험용 글꼴은 모든 글자가 정사각형이라 실제보다 넓다. 보통 크기는 넓은 폭에서 한 줄인지 본다.
+  for (final (big, width) in [(false, 480.0), (true, 360.0), (true, 320.0)]) {
+    testWidgets('오늘 머리글: "비상약 복용" 버튼 하나만 있고, 앞날에는 숨긴다 (크게 보기 $big, 폭 $width)', (tester) async {
       final store = await start(tester, names: ['비타민D'], big: big, width: width);
-      await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
-      await store.takeRescue(store.data.rescueMeds.single, null);
       await tester.pumpAndSettle();
-      final add = find.bySemanticsLabel('약 추가'), rescue = find.bySemanticsLabel('비상약 기록하기');
-      // 글자가 있고, 두 버튼의 높이가 같고, 누르는 영역은 48 이상이다.
-      expect(find.descendant(of: add, matching: find.text('약 추가')), findsOneWidget);
-      expect(tester.getSize(add).height, tester.getSize(rescue).height);
-      expect(tester.getSize(add).height, greaterThanOrEqualTo(48));
-      expect(tester.getSize(add).width, greaterThanOrEqualTo(48));
+      final rescue = find.bySemanticsLabel('비상약 먹은 것 기록하기');
+      // 글자가 있고 누르는 영역은 48 이상이다. 약을 추가하는 버튼은 머리글에 없다.
+      final label = find.descendant(of: rescue, matching: find.text('비상약 복용'));
+      expect(label, findsOneWidget);
+      expect(tester.getSize(rescue).height, greaterThanOrEqualTo(48));
+      expect(find.bySemanticsLabel('약 추가'), findsNothing);
+      expect(find.byIcon(Icons.add), findsNothing);
       // 버튼 안에서 글자가 세로 한가운데에 있다.
-      for (final (button, text) in [(add, '약 추가'), (rescue, '비상약')]) {
-        final label = find.descendant(of: button, matching: find.text(text));
-        expect((tester.getCenter(label).dy - tester.getCenter(button).dy).abs(), lessThan(0.6));
+      expect((tester.getCenter(label).dy - tester.getCenter(rescue).dy).abs(), lessThan(0.6));
+      expect(find.textContaining('발자국에는', findRichText: true), findsNothing);
+
+      // 날짜는 줄이거나 자르지 않는다. 보통 크기에서는 날짜와 한 줄, 크게 보기나 좁은 폭에서는 아랫줄.
+      final dateText = find.text('12월 22일 화요일');
+      final date = tester.getRect(dateText), at = tester.getRect(rescue);
+      final p = tester.renderObject<RenderParagraph>(find.descendant(of: dateText, matching: find.byType(RichText)));
+      expect((p.didExceedMaxLines, p.maxLines), (false, null));
+      expect(at.overlaps(date), isFalse);
+      expect(at.right, lessThanOrEqualTo(width - 20 + .5));
+      if (big) {
+        expect(at.top, greaterThanOrEqualTo(date.bottom - 8)); // 아랫줄
+      } else {
+        expect(at.center.dy, inInclusiveRange(date.top, date.bottom)); // 한 줄
       }
-      expect(find.text('발자국에는 안 세요', findRichText: true), findsNothing);
-      expect(find.textContaining('발자국에는'), findsNothing);
 
-      final addAt = tester.getTopLeft(add), date = tester.getRect(find.text('12월 22일 화요일'));
-      // 날짜는 줄이거나 자르지 않는다. 버튼은 날짜 옆이나 아랫줄에 있고 겹치지 않는다.
-      expect(tester.getRect(add).overlaps(date), isFalse);
-
-      // 앞날: 비상약 버튼은 보이지도 눌리지도 않고, "약 추가"는 제자리에 있다.
+      // 앞날: 보이지도 눌리지도 않고, 자리는 남아 머리글 높이가 그대로다.
       await tester.tap(find.text('26'));
       await tester.pumpAndSettle();
       expect(find.text('12월 26일 토요일'), findsOneWidget);
-      expect(tester.getTopLeft(add), addAt);
       expect(rescue.hitTestable(), findsNothing);
-      expect(add.hitTestable(), findsOneWidget);
+      expect(tester.getRect(rescue), at);
       // 가장 긴 날짜(27일 일요일)에서도 같은 자리.
       await tester.tap(find.text('27'));
       await tester.pumpAndSettle();
-      expect(tester.getTopLeft(add), addAt);
+      expect(tester.getRect(rescue), at);
 
-      // 오늘로 돌아오면 다시 보이고 눌린다.
+      // 오늘로 돌아오면 다시 보인다. 비상약이 없으면 바로 등록하는 길을 보여 준다.
       await tester.tap(find.text('22'));
       await tester.pumpAndSettle();
+      expect(tester.getRect(rescue), at);
+      await tester.tap(rescue);
+      await tester.pumpAndSettle();
+      expect(find.text('등록한 비상약이 없어요'), findsOneWidget);
+      await tester.tap(find.text('+ 비상약 추가하기'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('다시 먹기까지 간격', findRichText: true), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, '두통약');
+      await typeStock(tester, '8');
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      await done(tester);
+      expect(store.data.rescueMeds.single.name, '두통약');
+      // 비상약이 있으면 기록하는 시트가 열린다.
       await tester.tap(rescue);
       await tester.pumpAndSettle();
       expect(find.text('지금 먹었어요'), findsOneWidget);
     });
   }
+
+  testWidgets('약이 없으면 첫 약 담기가 있고, 비상약만 있거나 오늘 먹을 약이 없어도 길이 보인다', (tester) async {
+    final store = await start(tester, names: []);
+    expect(find.text('+ 첫 약 담기'), findsOneWidget);
+    // 비상약만 있을 때: 비상약 버튼과, 평소 약을 넣는 곳 안내.
+    await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
+    await tester.pumpAndSettle();
+    expect(find.text('평소 먹는 약은 없어요'), findsOneWidget);
+    expect(find.bySemanticsLabel('비상약 먹은 것 기록하기').hitTestable(), findsOneWidget);
+    expect(find.textContaining('아래 "내 약"에서'), findsOneWidget);
+    // 평소 약이 있지만 오늘은 먹는 날이 아닐 때: 안내는 없고 탭과 비상약 버튼이 그대로 있다.
+    await store.saveMed(
+      null,
+      name: '골다공증약',
+      dose: 10,
+      unit: '정',
+      meal: '식후',
+      stock: 40,
+      slots: [Slot.morning],
+      days: mwf,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('오늘은 드실 약이 없어요'), findsOneWidget);
+    expect(find.textContaining('아래 "내 약"에서'), findsNothing);
+    expect(find.bySemanticsLabel('비상약 먹은 것 기록하기').hitTestable(), findsOneWidget);
+    expect(find.text('내 약'), findsOneWidget);
+  });
 
   group('약 등록 화면', () {
     Future<void> tap(WidgetTester tester, Finder f) async {

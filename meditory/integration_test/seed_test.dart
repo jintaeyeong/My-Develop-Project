@@ -19,21 +19,32 @@ void main() {
     }
     Future<void> add(String name, List<String> slots) async {
       final first = find.text('+ 첫 약 담기');
-      await tester.tap(first.evaluate().isNotEmpty ? first : find.bySemanticsLabel('약 추가').first);
+      if (first.evaluate().isEmpty) {
+        await tester.tap(find.text('내 약'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(first.evaluate().isNotEmpty ? first : find.text('+ 평소 먹는 약 추가'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, name);
-      FocusManager.instance.primaryFocus?.unfocus();
-      await tester.pumpAndSettle();
       for (final s in slots) {
         await tester.tap(find.text(s));
         await tester.pumpAndSettle();
       }
-      await tester.tap(find.text('저장하기'));
+      final stock = find.descendant(of: find.byKey(const Key('stock')), matching: find.byType(TextField));
+      await tester.ensureVisible(stock);
+      await tester.enterText(stock, '30');
+      FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
-      for (var i = 0; i < 50 && find.text('저장하기').evaluate().isNotEmpty; i++) {
+      await tester.tap(find.text('저장하기'));
+      for (var i = 0; i < 50 && find.text('다 했어요').evaluate().isEmpty; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
+      await tester.tap(find.text('다 했어요'));
       await tester.pumpAndSettle();
+      if (find.text('나중에 할게요').evaluate().isNotEmpty) {
+        await tester.tap(find.text('나중에 할게요'));
+        await tester.pumpAndSettle();
+      }
       expect(find.text(name), findsWidgets);
     }
 
