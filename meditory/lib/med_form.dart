@@ -86,7 +86,7 @@ class _MedFormState extends State<MedForm> {
   late Set<Slot> _slots = {...?widget.med?.slots};
   late Set<int> _days = {...widget.med?.days ?? everyDay};
 
-  /// 새 약을 먹기 시작하는 날. null이면 오늘.
+  /// 먹기 시작하는 날. null이면 새 약은 오늘, 고칠 때는 전 그대로.
   String? _start;
   bool _editTimes = false, _saving = false;
 
@@ -128,6 +128,11 @@ class _MedFormState extends State<MedForm> {
     }
   });
 
+  /// "오늘 (12월 22일)", "12월 20일 일요일", 해가 다르면 "2025년 12월 30일 화요일".
+  static String _startText(String day, String today) => day == today
+      ? '오늘 (${shortDate(today)})'
+      : '${day.substring(0, 4) == today.substring(0, 4) ? '' : '${dayDate(day).year}년 '}${shortDate(day)} ${weekdayOf(day)}요일';
+
   List<Slot> get _slotList => [
     for (final s in Slot.values)
       if (_slots.contains(s)) s,
@@ -137,18 +142,61 @@ class _MedFormState extends State<MedForm> {
       if (_days.contains(d)) d,
   ];
 
-  Future<void> _pickStart(String today) async {
-    final from = dayDate(today);
+  /// 1년 전부터 1년 뒤까지 고를 수 있다.
+  Future<void> _pickStart(String today, String current) async {
+    final t = dayDate(today);
     final picked = await showDatePicker(
       context: context,
-      initialDate: dayDate(_start ?? today),
-      firstDate: from,
-      lastDate: DateTime(from.year + 1, from.month, from.day),
+      initialDate: dayDate(current),
+      firstDate: DateTime(t.year - 1, t.month, t.day),
+      lastDate: DateTime(t.year + 1, t.month, t.day),
       helpText: '먹기 시작하는 날',
       confirmText: '확인',
       cancelText: '닫기',
     );
-    if (picked != null) setState(() => _start = dayKey(picked) == today ? null : dayKey(picked));
+    if (picked != null) setState(() => _start = dayKey(picked));
+  }
+
+  /// 새로 생기는 지난 날을 먹은 걸로 채울지 묻는다. 창 밖을 누르거나 뒤로 가면 null(저장하지 않음).
+  Future<bool?> _askFill(List<(String, Slot)> past, String today) {
+    final s = Sz.of(context), from = past.first.$1, to = past.last.$1;
+    String word(String day) => day == addDays(today, -1) ? '어제' : shortDate(day);
+    final title = from == to
+        ? '${word(to)}${to == addDays(today, -1) ? '' : '에'} 드셨나요?'
+        : '${shortDate(from)}부터 ${word(to)}까지 드셨나요?';
+    return showDialog<bool>(
+      context: context,
+      barrierColor: const Color(0x804A2F1D),
+      builder: (context) => Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.all(20),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 22, 18, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: ts(s.big ? 22 : 19, weight: bold, height: 1.35),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '지난 날 ${past.length}번을 먹은 걸로 채울 수 있어요.\n지금 남은 양은 줄지 않아요.',
+                textAlign: TextAlign.center,
+                style: ts(s.big ? 17 : 14, color: C.sub, height: 1.5),
+              ),
+              const SizedBox(height: 16),
+              WideButton('모두 먹었어요', onTap: () => Navigator.pop(context, true)),
+              const SizedBox(height: 2),
+              TextTap('직접 체크할게요', size: s.big ? 17 : 14, color: C.chestnut, onTap: () => Navigator.pop(context, false)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _save() async {
@@ -158,15 +206,25 @@ class _MedFormState extends State<MedForm> {
     if (!_rescue && _days.isEmpty) return showToast(context, '먹는 요일을 하나 이상 골라 주세요');
     if (!doseFits(_dose, _unit)) return showToast(context, '한 번에 먹는 양을 0보다 크게 적어 주세요');
     if (_saving) return;
-    _saving = true;
     final store = StoreScope.of(context), med = widget.med;
+    var fill = false;
+    if (!_rescue) {
+      // 시작하는 날이 지난 날이라 기록 없는 날이 새로 생기면, 먹은 걸로 채울지 먼저 묻는다.
+      final past = store.newPastDoses(med, store.plannedSchedules(med, _slotList, _dayList, _start));
+      if (past.isNotEmpty) {
+        final answer = await _askFill(past, store.today);
+        if (answer == null || !mounted) return;
+        fill = answer;
+      }
+    }
+    _saving = true;
     if (_rescue) {
       await store.saveRescueMed(med, name: name, dose: _dose, unit: _unit, stock: _stockValue, gap: _gap);
       if (!mounted) return;
       showToast(context, med == null ? '$name 비상약에 넣었어요' : '수정했어요');
       return Navigator.pop(context, false);
     }
-    await store.saveMed(
+    final undoFill = await store.saveMed(
       med,
       name: name,
       dose: _dose,
@@ -176,9 +234,18 @@ class _MedFormState extends State<MedForm> {
       slots: _slotList,
       days: _dayList,
       start: _start,
+      fillPast: fill,
     );
     if (!mounted) return;
-    showToast(context, med == null ? '$name 등록 완료! 하루 ${_slots.length}번' : '수정했어요');
+    showToast(
+      context,
+      undoFill != null
+          ? '지난 날을 먹은 걸로 채웠어요'
+          : med == null
+          ? '$name 등록 완료! 하루 ${_slots.length}번'
+          : '수정했어요',
+      undoFill,
+    );
     Navigator.pop(context, med == null);
   }
 
@@ -194,31 +261,18 @@ class _MedFormState extends State<MedForm> {
   Widget build(BuildContext context) {
     final data = StoreScope.of(context).data, s = Sz.of(context);
     final today = StoreScope.of(context).today, old = widget.med;
-    final start = old?.startDay ?? _start ?? today;
+    final start = _start ?? old?.startDay ?? today;
     // 지금 적은 대로면 언제까지 먹을 수 있는지 바로 보여 준다.
     final supply = !_ready || _rescue
         ? null
-        : old != null
-        ? Med(
-            id: old.id,
-            name: '',
-            dose: _dose,
-            unit: _unit,
-            meal: _meal,
-            stock: _stockValue,
-            schedules: [
-              ...old.schedules,
-              Schedule(today.compareTo(start) < 0 ? start : today, _slotList, days: _dayList),
-            ],
-          ).supply(today)
         : Med(
-            id: 0,
+            id: old?.id ?? 0,
             name: '',
             dose: _dose,
             unit: _unit,
             meal: _meal,
             stock: _stockValue,
-            schedules: [Schedule(start, _slotList, days: _dayList)],
+            schedules: StoreScope.of(context).plannedSchedules(old, _slotList, _dayList, _start),
           ).supply(today);
     final otherUnit = !units.contains(_unit);
     Widget label(String text) => Padding(
@@ -419,39 +473,26 @@ class _MedFormState extends State<MedForm> {
                         ],
                       ),
                       label('먹기 시작하는 날'),
-                      if (old == null)
-                        Tap(
-                          label: '먹기 시작하는 날, ${_start == null ? '오늘' : shortDate(start)}, 누르면 바꾸기',
-                          onTap: () => _pickStart(today),
-                          child: Container(
-                            width: double.infinity,
-                            constraints: const BoxConstraints(minHeight: 48),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              border: Border.all(color: C.line),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _start == null
-                                        ? '오늘 (${shortDate(today)})'
-                                        : '${shortDate(start)} ${weekdayOf(start)}요일',
-                                    style: ts(s.big ? 20 : 15),
-                                  ),
-                                ),
-                                const Icon(Icons.calendar_today_outlined, size: 20, color: C.sub),
-                              ],
-                            ),
+                      Tap(
+                        label: '먹기 시작하는 날, ${_startText(start, today)}, 누르면 바꾸기',
+                        onTap: () => _pickStart(today, start),
+                        child: Container(
+                          width: double.infinity,
+                          constraints: const BoxConstraints(minHeight: 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            border: Border.all(color: C.line),
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                        )
-                      else
-                        Text(
-                          '${dayDate(start).year}년 ${shortDate(start)} ${weekdayOf(start)}요일부터',
-                          style: ts(s.big ? 18 : 14, color: C.sub),
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(_startText(start, today), style: ts(s.big ? 20 : 15))),
+                              const Icon(Icons.calendar_today_outlined, size: 20, color: C.sub),
+                            ],
+                          ),
                         ),
+                      ),
                       label('식사'),
                       _Options(
                         children: [

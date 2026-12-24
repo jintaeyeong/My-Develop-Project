@@ -201,27 +201,67 @@ CREATE TABLE rescue_logs(
   static Future<void> _setting(DatabaseExecutor t, String key, String value) =>
       t.insert('settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
 
-  /// 평소 먹는 약을 더한다. [start]는 먹기 시작하는 날.
-  Future<int> addMed({
+  /// 평소 먹는 약을 더하거나([id]가 null) 고치고, 먹는 때·요일·시작하는 날의 이력을 [schedules]로 바꾼다.
+  /// [stock]이 null이면 남은 양은 건드리지 않는다.
+  ///
+  /// [fill]은 먹은 걸로 채울 지난 날의 (날, 시간대, 시간). 이미 기록이 있으면 건너뛴다. 채운 기록은
+  /// 남은 양을 줄이지 않는다(used 0). 약 저장과 한 번에 처리해서 반만 채워지는 일이 없다.
+  /// 약의 id와 실제로 채운 것을 돌려준다.
+  Future<(int, List<(String, Slot)>)> saveDailyMed({
+    int? id,
     required String name,
     required int dose,
     required String unit,
     required String meal,
-    required int stock,
-    required List<Slot> slots,
-    required List<int> days,
-    required String start,
+    required int? stock,
+    required List<Schedule> schedules,
+    List<(String, Slot, String)> fill = const [],
   }) => _db.transaction((t) async {
-    final id = await t.insert('meds', {
-      'kind': MedKind.daily.name,
-      'name': name,
-      'dose': dose,
-      'unit': unit,
-      'meal': meal,
-      'stock': stock,
-    });
-    await t.insert('schedules', {'med_id': id, 'from_day': start, 'slots': _joinSlots(slots), 'days': _joinDays(days)});
-    return id;
+    final row = {'name': name, 'dose': dose, 'unit': unit, 'meal': meal, 'stock': ?stock};
+    final medId = id ?? await t.insert('meds', {...row, 'kind': MedKind.daily.name});
+    if (id != null) await t.update('meds', row, where: 'id = ?', whereArgs: [id]);
+    await t.delete('schedules', where: 'med_id = ?', whereArgs: [medId]);
+    final batch = t.batch();
+    for (final s in schedules) {
+      batch.insert('schedules', {
+        'med_id': medId,
+        'from_day': s.from,
+        'slots': _joinSlots(s.slots),
+        'days': _joinDays(s.days),
+      });
+    }
+    for (final (day, slot, time) in fill) {
+      batch.insert('dose_logs', {
+        'med_id': medId,
+        'day': day,
+        'slot': slot.name,
+        'taken': 1,
+        'time': time,
+        'dose': dose,
+        'unit': unit,
+        'used': 0,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    final results = await batch.commit();
+    final filled = <(String, Slot)>[];
+    for (final (i, f) in fill.indexed) {
+      // 이미 기록이 있던 칸은 0이 돌아온다.
+      if (results[schedules.length + i] != 0) filled.add((f.$1, f.$2));
+    }
+    return (medId, filled);
+  });
+
+  /// 한꺼번에 채운 기록만 지운다(되돌리기). 그 뒤에 손으로 고친 기록은 건드리지 않는다.
+  Future<void> removeFilled(int medId, List<(String, Slot)> filled) => _db.transaction((t) async {
+    final batch = t.batch();
+    for (final (day, slot) in filled) {
+      batch.delete(
+        'dose_logs',
+        where: 'med_id = ? AND day = ? AND slot = ? AND taken = 1 AND used = 0',
+        whereArgs: [medId, day, slot.name],
+      );
+    }
+    await batch.commit(noResult: true);
   });
 
   /// 비상약을 더하거나([id]가 null) 고친다. 먹는 때와 요일이 없다.
@@ -240,34 +280,6 @@ CREATE TABLE rescue_logs(
       await _db.update('meds', row, where: 'id = ?', whereArgs: [id]);
     }
   }
-
-  /// [stock]이 null이면 남은 양은 건드리지 않는다. 먹는 때나 요일을 바꾸면 [today]부터 적용한다.
-  Future<void> updateMed(
-    Med old, {
-    required String name,
-    required int dose,
-    required String unit,
-    required String meal,
-    required int? stock,
-    required List<Slot> slots,
-    required List<int> days,
-    required String today,
-  }) => _db.transaction((t) async {
-    await t.update(
-      'meds',
-      {'name': name, 'dose': dose, 'unit': unit, 'meal': meal, 'stock': ?stock},
-      where: 'id = ?',
-      whereArgs: [old.id],
-    );
-    if (_joinSlots(old.slots) == _joinSlots(slots) && _joinDays(old.days) == _joinDays(days)) return;
-    await t.insert('schedules', {
-      'med_id': old.id,
-      // 아직 시작하지 않은 약은 시작하는 날을 당기지 않는다.
-      'from_day': today.compareTo(old.startDay) < 0 ? old.startDay : today,
-      'slots': _joinSlots(slots),
-      'days': _joinDays(days),
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  });
 
   Future<void> endMed(int id, String? day) => _db.update('meds', {'ended_on': day}, where: 'id = ?', whereArgs: [id]);
 

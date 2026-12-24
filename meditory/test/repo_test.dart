@@ -480,4 +480,171 @@ void main() {
       expect((s.data.rescues.single.time, s.data.rescues.single.reason), ('07:00', '두통'));
     });
   });
+
+  group('먹기 시작하는 날 고치기와 지난 날 채우기', () {
+    // 오늘은 12월 22일 화요일 09:12
+    Future<Store> open() async => Store.open(await memoryRepo(), FakeAlarms(), clock: () => at(today, '09:12'));
+    Future<Undo?> add(
+      Store s, {
+      String? start,
+      List<Slot> slots = const [Slot.morning],
+      List<int> days = everyDay,
+      bool fill = false,
+    }) => s.saveMed(
+      null,
+      name: '혈압약',
+      dose: 10,
+      unit: '정',
+      meal: '식후',
+      stock: 300,
+      slots: slots,
+      days: days,
+      start: start,
+      fillPast: fill,
+    );
+    Future<Undo?> edit(Store s, {String? start, List<int>? days, bool fill = false}) {
+      final m = s.data.meds.single;
+      return s.saveMed(
+        m,
+        name: m.name,
+        dose: m.dose,
+        unit: m.unit,
+        meal: m.meal,
+        stock: m.stock,
+        slots: m.slots,
+        days: days ?? m.days,
+        start: start,
+        fillPast: fill,
+      );
+    }
+
+    test('이력 옮기기: 당기면 처음 설정을 늘리고, 미루면 그날 쓰던 설정이 처음이 된다', () {
+      const history = [
+        Schedule('2026-12-10', [Slot.morning]),
+        Schedule('2026-12-16', [Slot.evening], days: mwf),
+      ];
+      List<(String, int)> shape(List<Schedule> s) => [for (final x in s) (x.from, x.days.length)];
+      expect(shape(moveStart(history, '2026-12-05')), [('2026-12-05', 7), ('2026-12-16', 3)]);
+      expect(shape(moveStart(history, '2026-12-12')), [('2026-12-12', 7), ('2026-12-16', 3)]);
+      expect(shape(moveStart(history, '2026-12-16')), [('2026-12-16', 3)]);
+      expect(shape(moveStart(history, '2026-12-20')), [('2026-12-20', 3)]);
+    });
+
+    test('지난 날로 시작하는 새 약: 채우지 않으면 놓침으로 보이고, 남은 양은 그대로다', () async {
+      final s = await open();
+      expect(s.newPastDoses(null, s.plannedSchedules(null, [Slot.morning], everyDay, '2026-12-15')), hasLength(7));
+      await add(s, start: '2026-12-15');
+      expect(s.data.meds.single.stock, 300);
+      expect(s.data.doses('2026-12-14'), isEmpty);
+      expect(s.data.mark('2026-12-15', today), DayMark.missed);
+      final m = s.data.month(2026, 12, today);
+      expect((m.total, m.taken, m.percent, m.acorns, s.data.streak(today)), (8, 0, 0, 0, 0));
+      // 알림은 지난 날과 상관없이 앞으로의 것만, 매주 반복으로.
+      final plan = planAlarms(s.data, at(today, '09:12'));
+      expect((plan.length, plan.every((a) => a.weekly && a.at.isAfter(at(today, '09:12')))), (7, true));
+    });
+
+    test('모두 먹었어요: 먹는 요일의 모든 시간대를 채우고 남은 양은 줄지 않는다. 지워도 늘지 않고, 되돌리면 채운 것만 사라진다', () async {
+      final s = await open();
+      // 월·수·금, 아침과 편할 때. 12월 7일(월)부터: 7 9 11 14 16 18 21 = 7일 × 2번.
+      final undo = await add(s, start: '2026-12-07', slots: [Slot.morning, Slot.anytime], days: mwf, fill: true);
+      final logs = [
+        for (final e in s.data.logs.entries)
+          for (final l in e.value.entries) (e.key, l.key.$2, l.value),
+      ];
+      expect(logs, hasLength(14));
+      expect(logs.every((l) => l.$3.taken && l.$3.used == 0 && l.$3.dose == 10), isTrue);
+      expect(logs.map((l) => (l.$2, l.$3.time)).toSet(), {(Slot.morning, '09:00'), (Slot.anytime, '12:00')});
+      expect(s.data.logs.keys.any((d) => d == today || dayDate(d).weekday == DateTime.tuesday), isFalse);
+      expect(s.data.meds.single.stock, 300);
+      final m = s.data.month(2026, 12, today);
+      expect((m.total, m.taken, m.acorns, s.data.streak(today)), (14, 14, 7, 7));
+
+      // 채운 기록을 지워도 남은 양은 늘지 않는다. 다시 체크하면 지금 규칙대로 줄어든다.
+      final first = s.data.doses('2026-12-07').first;
+      await s.clear('2026-12-07', first);
+      expect(s.data.meds.single.stock, 300);
+      await s.take('2026-12-07', s.data.doses('2026-12-07').first, time: '08:00');
+      expect(s.data.meds.single.stock, 290);
+
+      // 되돌리기는 채운 것만 지운다. 손으로 다시 체크한 것과 약은 남는다.
+      await undo!();
+      expect(s.data.meds.single.name, '혈압약');
+      expect(s.data.logs.values.expand((m) => m.values).map((l) => l.time), ['08:00']);
+    });
+
+    test('미루기: 기록은 남아서 보이고 세며, 기록 없는 날은 먹을 약에서 빠진다', () async {
+      final s = await open();
+      await add(s, start: '2026-12-10');
+      await s.take('2026-12-12', s.data.doses('2026-12-12').single, time: '09:30');
+      await s.skip('2026-12-14', s.data.doses('2026-12-14').single);
+      final stock = s.data.meds.single.stock;
+      expect(await edit(s, start: '2026-12-20'), isNull);
+      expect((s.data.meds.single.startDay, s.data.meds.single.stock), ('2026-12-20', stock));
+      expect(s.data.doses('2026-12-11'), isEmpty);
+      expect(s.data.mark('2026-12-11', today), DayMark.none);
+      expect(s.data.doses('2026-12-12').single.log!.time, '09:30');
+      expect((s.data.mark('2026-12-12', today), s.data.mark('2026-12-14', today)), (DayMark.full, DayMark.missed));
+      // 12·14일의 기록 2번 + 20·21·22일 3번.
+      final m = s.data.month(2026, 12, today);
+      expect((m.total, m.taken), (5, 1));
+
+      // 앞날로 미루면 그날까지 알림이 없고 오늘 먹을 약도 없다.
+      await edit(s, start: '2026-12-28');
+      expect(s.data.doses(today), isEmpty);
+      final plan = planAlarms(s.data, at(today, '09:12'));
+      expect(plan.map((a) => a.at).reduce((a, b) => a.isBefore(b) ? a : b), at('2026-12-28', '09:00'));
+      expect(s.data.supply(s.data.meds.single, today).text, contains('남았어요'));
+    });
+
+    test('당기기: 새로 생긴 날만 채우고 이미 있는 기록은 덮어쓰지 않는다', () async {
+      final s = await open();
+      await add(s, start: '2026-12-10');
+      await s.take('2026-12-12', s.data.doses('2026-12-12').single, time: '09:30');
+      await s.skip('2026-12-14', s.data.doses('2026-12-14').single);
+      await edit(s, start: '2026-12-18'); // 미뤘다가
+      // 다시 10일로 당긴다: 10~17일 가운데 기록 없는 6일이 새로 생긴다.
+      final past = s.newPastDoses(
+        s.data.meds.single,
+        s.plannedSchedules(s.data.meds.single, [Slot.morning], everyDay, '2026-12-10'),
+      );
+      expect(past.map((p) => p.$1.substring(8)), ['10', '11', '13', '15', '16', '17']);
+      final stock = s.data.meds.single.stock;
+      await edit(s, start: '2026-12-10', fill: true);
+      expect(s.data.meds.single.stock, stock);
+      expect((s.data.doses('2026-12-12').single.log!.time, s.data.doses('2026-12-12').single.log!.used), ('09:30', 10));
+      expect(s.data.doses('2026-12-14').single.log!.taken, isFalse);
+      expect(s.data.doses('2026-12-13').single.log!.used, 0);
+      // 18일부터는 전부터 먹을 날이었으니 채우지 않는다.
+      expect(s.data.doses('2026-12-18').single.pending, isTrue);
+    });
+
+    test('요일을 바꾼 적 있는 약을 당기면 처음 요일을 앞으로 늘리고 바꾼 뒤의 요일은 그대로다', () async {
+      var now = at('2026-12-10', '09:12');
+      final s = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => now);
+      await add(s); // 10일부터 매일
+      now = at('2026-12-16', '09:12');
+      await edit(s, days: mwf); // 16일부터 월·수·금
+      now = at(today, '09:12');
+      await edit(s, start: '2026-12-05');
+      expect(s.data.meds.single.schedules.map((x) => (x.from, x.days.length)), [('2026-12-05', 7), ('2026-12-16', 3)]);
+      expect(s.data.doses('2026-12-06'), hasLength(1)); // 일요일도 먹는 날(처음 설정은 매일)
+      expect(s.data.doses('2026-12-15'), hasLength(1));
+      expect(s.data.doses('2026-12-17'), isEmpty); // 목요일
+      expect(s.data.meds.single.perDayText, '월·수·금 · 하루 1번');
+    });
+
+    test('1년치를 채워도 금방 끝나고 한 번에 되돌린다', () async {
+      final s = await open();
+      final watch = Stopwatch()..start();
+      final undo = await add(s, start: '2025-12-22', slots: Slot.timedSlots, fill: true);
+      final count = s.data.logs.values.fold(0, (n, m) => n + m.length);
+      expect(count, 365 * 3);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect((s.data.meds.single.stock, s.data.streak(today)), (300, 365));
+      await undo!();
+      expect(s.data.logs, isEmpty);
+      expect(s.data.meds, hasLength(1));
+    });
+  });
 }

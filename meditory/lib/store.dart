@@ -119,8 +119,34 @@ class Store extends ChangeNotifier {
 
   bool canSnooze(AlarmTarget t) => (data.snoozes[(t.day, t.slot)]?.count ?? 0) < Snooze.maxCount;
 
-  /// [start]는 새 약을 먹기 시작하는 날(기본은 오늘). 고칠 때는 쓰지 않는다.
-  Future<void> saveMed(
+  /// 저장한 뒤의 이력: 시작하는 날을 [start]로 옮기고(null이면 그대로), 먹는 때나 요일이 바뀌었으면
+  /// 오늘부터(아직 시작 전이면 시작하는 날부터) 적용한다.
+  List<Schedule> plannedSchedules(Med? old, List<Slot> slots, List<int> days, String? start) {
+    if (old == null) return [Schedule(start ?? today, slots, days: days)];
+    final moved = start == null || start == old.startDay ? old.schedules : moveStart(old.schedules, start);
+    final now = moved.last;
+    if (now.slots.join() == slots.join() && now.days.join() == days.join()) return moved;
+    final from = today.compareTo(moved.first.from) < 0 ? moved.first.from : today;
+    return changeFrom(moved, from, slots, days);
+  }
+
+  /// 그렇게 저장하면 새로 생기는, 기록 없는 지난 날의 (날, 시간대). 오늘은 넣지 않는다.
+  /// 고칠 때는 전의 시작하는 날보다 앞쪽만 본다.
+  List<(String, Slot)> newPastDoses(Med? old, List<Schedule> schedules) {
+    if (schedules.isEmpty) return const [];
+    final planned = Med(id: old?.id ?? -1, name: '', dose: 1, unit: '', meal: '', stock: 0, schedules: schedules);
+    final yesterday = addDays(today, -1);
+    final end = old == null || old.startDay.compareTo(today) >= 0 ? yesterday : addDays(old.startDay, -1);
+    return [
+      for (var day = schedules.first.from; day.compareTo(end) <= 0; day = addDays(day, 1))
+        for (final slot in planned.slotsOn(day))
+          if (data.logs[day]?[(planned.id, slot)] == null) (day, slot),
+    ];
+  }
+
+  /// [start]는 먹기 시작하는 날(null이면 새 약은 오늘, 고칠 때는 그대로).
+  /// [fillPast]면 새로 생긴 지난 날을 먹은 걸로 채우고, 채운 것만 지우는 되돌리기를 돌려준다.
+  Future<Undo?> saveMed(
     Med? old, {
     required String name,
     required int dose,
@@ -130,32 +156,28 @@ class Store extends ChangeNotifier {
     required List<Slot> slots,
     List<int> days = everyDay,
     String? start,
+    bool fillPast = false,
   }) async {
-    if (old == null) {
-      await _repo.addMed(
-        name: name,
-        dose: dose,
-        unit: unit,
-        meal: meal,
-        stock: stock,
-        slots: slots,
-        days: days,
-        start: start ?? today,
-      );
-    } else {
-      await _repo.updateMed(
-        old,
-        name: name,
-        dose: dose,
-        unit: unit,
-        meal: meal,
-        stock: stock == old.stock ? null : stock,
-        slots: slots,
-        days: days,
-        today: today,
-      );
-    }
+    final schedules = plannedSchedules(old, slots, days, start);
+    final (id, filled) = await _repo.saveDailyMed(
+      id: old?.id,
+      name: name,
+      dose: dose,
+      unit: unit,
+      meal: meal,
+      stock: old != null && stock == old.stock ? null : stock,
+      schedules: schedules,
+      fill: [
+        if (fillPast)
+          for (final (day, slot) in newPastDoses(old, schedules)) (day, slot, defaultTakenTime(slot)),
+      ],
+    );
     await refresh();
+    if (filled.isEmpty) return null;
+    return () async {
+      await _repo.removeFilled(id, filled);
+      await refresh();
+    };
   }
 
   Future<void> saveRescueMed(

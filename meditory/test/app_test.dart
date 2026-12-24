@@ -716,6 +716,119 @@ void main() {
     });
   });
 
+  group('먹기 시작하는 날과 지난 날 채우기', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      if (f.evaluate().isEmpty) {
+        await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    /// 달력 창에서 이번 달의 [day]일을 고른다.
+    Future<void> pickDay(WidgetTester tester, String day) async {
+      await tester.tap(find.descendant(of: find.byType(DatePickerDialog), matching: find.text(day)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('확인'));
+      await tester.pumpAndSettle();
+    }
+
+    for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+      testWidgets('새 약을 지난 날부터: 채울지 묻고, 창 밖을 누르면 저장하지 않는다 (크게 보기 $big, 폭 $width)', (tester) async {
+        final store = await start(tester, names: [], big: big, width: width); // 오늘은 12월 22일 화요일
+        await tap(tester, find.text('+ 첫 약 담기'));
+        await tester.enterText(find.byType(TextField).first, '혈압약');
+        await tap(tester, find.text('아침'));
+        await tap(tester, find.bySemanticsLabel('먹기 시작하는 날, 오늘 (12월 22일), 누르면 바꾸기'));
+        await pickDay(tester, '15');
+        expect(find.text('12월 15일 화요일'), findsOneWidget);
+
+        await tester.tap(find.text('저장하기'));
+        await tester.pumpAndSettle();
+        expect(find.text('12월 15일부터 어제까지 드셨나요?'), findsOneWidget);
+        expect(find.text('지난 날 7번을 먹은 걸로 채울 수 있어요.\n지금 남은 양은 줄지 않아요.'), findsOneWidget);
+        // 뒤로 가기: 저장하지 않고 적던 화면으로.
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect((store.data.meds.length, find.text('저장하기').evaluate().length), (0, 1));
+
+        await tester.tap(find.text('저장하기'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('모두 먹었어요'));
+        await tester.pumpAndSettle();
+        expect((store.data.meds.single.stockText, store.data.logs.length, store.data.streak(today)), ('30정', 7, 7));
+        expect(find.text('지난 날을 먹은 걸로 채웠어요'), findsOneWidget);
+        // 되돌리기는 채운 기록만 지우고 약은 남긴다.
+        await tester.tap(find.text('되돌리기'));
+        await tester.pumpAndSettle();
+        expect((store.data.meds.length, store.data.logs.length), (1, 0));
+      });
+    }
+
+    testWidgets('하루뿐이면 "어제 드셨나요?", [직접 체크할게요]는 비워 둔다', (tester) async {
+      final store = await start(tester, names: []);
+      await tap(tester, find.text('+ 첫 약 담기'));
+      await tester.enterText(find.byType(TextField).first, '혈압약');
+      await tap(tester, find.text('아침'));
+      await tap(tester, find.bySemanticsLabel('먹기 시작하는 날, 오늘 (12월 22일), 누르면 바꾸기'));
+      await pickDay(tester, '21');
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(find.text('어제 드셨나요?'), findsOneWidget);
+      await tester.tap(find.text('직접 체크할게요'));
+      await tester.pumpAndSettle();
+      expect(store.data.meds.single.startDay, '2026-12-21');
+      expect(store.data.logs, isEmpty);
+      expect(store.data.mark('2026-12-21', today), DayMark.missed);
+    });
+
+    testWidgets('약 수정에서 시작하는 날을 미루고 당긴다', (tester) async {
+      final store = await start(tester, names: []);
+      await store.saveMed(
+        null,
+        name: '혈압약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 300,
+        slots: [Slot.morning],
+        start: '2026-12-18',
+      );
+      await tester.pumpAndSettle();
+      Future<void> openStart(String now) async {
+        await tap(tester, find.text('내 약'));
+        await tap(tester, find.text('혈압약'));
+        await tap(tester, find.bySemanticsLabel('먹기 시작하는 날, $now, 누르면 바꾸기'));
+      }
+
+      // 미루기: 묻지 않고 저장한다. 남은 양은 그대로.
+      await openStart('12월 18일 금요일');
+      await pickDay(tester, '20');
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect((store.data.meds.single.startDay, store.data.meds.single.stock), ('2026-12-20', 300));
+      expect(store.data.doses('2026-12-19'), isEmpty);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // 당기기: 새로 생기는 날(16~19일)만 묻는다.
+      await tap(tester, find.text('혈압약'));
+      await tap(tester, find.bySemanticsLabel('먹기 시작하는 날, 12월 20일 일요일, 누르면 바꾸기'));
+      await pickDay(tester, '16');
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(find.text('12월 16일부터 12월 19일까지 드셨나요?'), findsOneWidget);
+      await tester.tap(find.text('모두 먹었어요'));
+      await tester.pumpAndSettle();
+      expect(store.data.logs.keys.toList()..sort(), ['2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19']);
+      expect(store.data.doses('2026-12-20').single.pending, isTrue);
+      expect(store.data.meds.single.stock, 300);
+    });
+  });
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);

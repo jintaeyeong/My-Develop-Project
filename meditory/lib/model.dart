@@ -113,6 +113,26 @@ class Schedule {
   final List<int> days;
 }
 
+/// 먹기 시작하는 날을 [start]로 옮긴 이력.
+///
+/// 앞으로 당기면 가장 처음 정한 먹는 때와 요일을 앞으로 늘려 쓰고, 그 뒤에 바꾼 이력은 그대로 둔다.
+/// 뒤로 미루면 그날 쓰던 설정이 처음이 되고 그 앞의 이력은 없앤다.
+List<Schedule> moveStart(List<Schedule> schedules, String start) {
+  if (schedules.isEmpty) return schedules;
+  var base = 0;
+  for (var i = 0; i < schedules.length; i++) {
+    if (schedules[i].from.compareTo(start) <= 0) base = i;
+  }
+  return [Schedule(start, schedules[base].slots, days: schedules[base].days), ...schedules.skip(base + 1)];
+}
+
+/// [from]부터 먹는 때와 요일을 바꾼 이력.
+List<Schedule> changeFrom(List<Schedule> schedules, String from, List<Slot> slots, List<int> days) => [
+  for (final s in schedules)
+    if (s.from.compareTo(from) < 0) s,
+  Schedule(from, slots, days: days),
+];
+
 class Med {
   const Med({
     required this.id,
@@ -352,8 +372,8 @@ class AppData {
     return [
       for (final s in Slot.values)
         for (final m in meds)
-          // 먹는 때를 바꾸거나 약을 지워도 그날 이미 먹은 기록은 남는다.
-          if (m.slotsOn(day).contains(s) || (dayLogs[(m.id, s)]?.taken ?? false)) Dose(m, s, dayLogs[(m.id, s)]),
+          // 먹는 때나 시작하는 날을 바꾸거나 약을 지워도, 이미 남긴 기록(먹음, 건너뜀)은 그대로 보이고 센다.
+          if (m.slotsOn(day).contains(s) || dayLogs[(m.id, s)] != null) Dose(m, s, dayLogs[(m.id, s)]),
     ];
   }
 
