@@ -1,0 +1,236 @@
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
+import 'model.dart';
+
+/// 폰 안의 SQLite 저장소.
+///
+/// 알림의 [모두 먹었어요]는 앱과 다른 isolate에서 저장한다. 그래서 모든 쓰기는
+/// 트랜잭션 안에서 지금 값을 다시 읽고 고친다.
+class Repo {
+  Repo(this._db);
+  final Database _db;
+
+  static Future<Repo> open({bool background = false, String? path, DatabaseFactory? factory}) async {
+    final f = factory ?? databaseFactory;
+    final db = await f.openDatabase(
+      path ?? p.join(await f.getDatabasesPath(), 'meditory.db'),
+      options: OpenDatabaseOptions(
+        version: 1,
+        // 뒤에서 도는 쪽이 닫아도 앱의 연결이 끊기지 않게 따로 연다.
+        singleInstance: !background,
+        onCreate: (db, _) async {
+          await db.execute('''
+CREATE TABLE meds(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, dose INTEGER NOT NULL,
+  unit TEXT NOT NULL, meal TEXT NOT NULL, stock INTEGER NOT NULL, ended_on TEXT)''');
+          await db.execute('''
+CREATE TABLE schedules(
+  med_id INTEGER NOT NULL, from_day TEXT NOT NULL, slots TEXT NOT NULL, PRIMARY KEY(med_id, from_day))''');
+          await db.execute('''
+CREATE TABLE dose_logs(
+  med_id INTEGER NOT NULL, day TEXT NOT NULL, slot TEXT NOT NULL, taken INTEGER NOT NULL, time TEXT NOT NULL,
+  dose INTEGER NOT NULL, unit TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(med_id, day, slot))''');
+          await db.execute('''
+CREATE TABLE snoozes(
+  day TEXT NOT NULL, slot TEXT NOT NULL, count INTEGER NOT NULL, until INTEGER NOT NULL, PRIMARY KEY(day, slot))''');
+          await db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+        },
+      ),
+    );
+    return Repo(db);
+  }
+
+  Future<void> close() => _db.close();
+
+  static String _joinSlots(Iterable<Slot> s) => s.map((x) => x.name).join(',');
+  static List<Slot> _splitSlots(String s) => [
+    for (final x in Slot.values)
+      if (s.split(',').contains(x.name)) x,
+  ];
+
+  Future<AppData> load() => _db.transaction((t) async {
+    final schedules = <int, List<Schedule>>{};
+    for (final r in await t.query('schedules', orderBy: 'from_day')) {
+      (schedules[r['med_id'] as int] ??= []).add(Schedule(r['from_day'] as String, _splitSlots(r['slots'] as String)));
+    }
+    final meds = [
+      for (final r in await t.query('meds', orderBy: 'id'))
+        Med(
+          id: r['id'] as int,
+          kind: MedKind.values.byName(r['kind'] as String),
+          name: r['name'] as String,
+          dose: r['dose'] as int,
+          unit: r['unit'] as String,
+          meal: r['meal'] as String,
+          stock: r['stock'] as int,
+          endedOn: r['ended_on'] as String?,
+          schedules: schedules[r['id']] ?? const [],
+        ),
+    ];
+    final logs = <String, Map<(int, Slot), DoseLog>>{};
+    for (final r in await t.query('dose_logs')) {
+      (logs[r['day'] as String] ??= {})[(r['med_id'] as int, Slot.values.byName(r['slot'] as String))] = _log(r);
+    }
+    final snoozes = {
+      for (final r in await t.query('snoozes'))
+        (r['day'] as String, Slot.values.byName(r['slot'] as String)): Snooze(
+          r['count'] as int,
+          DateTime.fromMillisecondsSinceEpoch(r['until'] as int),
+        ),
+    };
+    final s = {for (final r in await t.query('settings')) r['key'] as String: r['value'] as String};
+    return AppData(
+      meds: meds,
+      logs: logs,
+      snoozes: snoozes,
+      times: {
+        for (final x in Slot.timedSlots)
+          x: s['time.${x.name}'] == null
+              ? defaultTimes[x]!
+              : TimeRange(s['time.${x.name}']!.substring(0, 5), s['time.${x.name}']!.substring(6)),
+      },
+      big: s['big'] == '1',
+      askedBig: s['askedBig'] == '1',
+      alarm: s['alarm'] != '0',
+      hideNames: s['hideNames'] == '1',
+    );
+  });
+
+  static DoseLog _log(Map<String, Object?> r) => DoseLog(
+    taken: r['taken'] == 1,
+    time: r['time'] as String,
+    dose: r['dose'] as int,
+    unit: r['unit'] as String,
+    used: r['used'] as int,
+  );
+
+  Future<void> setFlag(String key, bool on) => _setting(_db, key, on ? '1' : '0');
+  Future<void> setTime(Slot slot, TimeRange r) {
+    if (!r.valid) throw ArgumentError('끝 시간이 시작보다 늦어야 한다');
+    return _setting(_db, 'time.${slot.name}', r.text);
+  }
+
+  static Future<void> _setting(DatabaseExecutor t, String key, String value) =>
+      t.insert('settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+
+  Future<int> addMed({
+    required String name,
+    required int dose,
+    required String unit,
+    required String meal,
+    required int stock,
+    required List<Slot> slots,
+    required String today,
+  }) => _db.transaction((t) async {
+    final id = await t.insert('meds', {
+      'kind': MedKind.daily.name,
+      'name': name,
+      'dose': dose,
+      'unit': unit,
+      'meal': meal,
+      'stock': stock,
+    });
+    await t.insert('schedules', {'med_id': id, 'from_day': today, 'slots': _joinSlots(slots)});
+    return id;
+  });
+
+  /// [stock]이 null이면 남은 양은 건드리지 않는다.
+  Future<void> updateMed(
+    Med old, {
+    required String name,
+    required int dose,
+    required String unit,
+    required String meal,
+    required int? stock,
+    required List<Slot> slots,
+    required String today,
+  }) => _db.transaction((t) async {
+    await t.update(
+      'meds',
+      {'name': name, 'dose': dose, 'unit': unit, 'meal': meal, 'stock': ?stock},
+      where: 'id = ?',
+      whereArgs: [old.id],
+    );
+    if (_joinSlots(old.slots) == _joinSlots(slots)) return;
+    await t.insert('schedules', {
+      'med_id': old.id,
+      'from_day': today,
+      'slots': _joinSlots(slots),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  });
+
+  Future<void> endMed(int id, String? day) => _db.update('meds', {'ended_on': day}, where: 'id = ?', whereArgs: [id]);
+
+  /// 기록을 [next]로 바꾸고(null이면 지움) 남은 양을 맞춘다. 바꾸기 전 기록을 돌려준다.
+  Future<DoseLog?> setLog(String day, int medId, Slot slot, DoseLog? next) =>
+      _db.transaction((t) => _setLog(t, day, medId, slot, next));
+
+  static Future<DoseLog?> _setLog(Transaction t, String day, int medId, Slot slot, DoseLog? next) async {
+    const where = 'med_id = ? AND day = ? AND slot = ?';
+    final args = [medId, day, slot.name];
+    final rows = await t.query('dose_logs', where: where, whereArgs: args);
+    final prev = rows.isEmpty ? null : _log(rows.first);
+    final meds = await t.query('meds', columns: ['stock'], where: 'id = ?', whereArgs: [medId]);
+    if (meds.isEmpty) return prev;
+    var stock = meds.first['stock'] as int;
+    if (prev != null) {
+      stock += prev.used;
+      await t.delete('dose_logs', where: where, whereArgs: args);
+    }
+    if (next != null) {
+      final used = next.taken ? (next.dose < stock ? next.dose : stock) : 0;
+      stock -= used;
+      await t.insert('dose_logs', {
+        'med_id': medId,
+        'day': day,
+        'slot': slot.name,
+        'taken': next.taken ? 1 : 0,
+        'time': next.time,
+        'dose': next.dose,
+        'unit': next.unit,
+        'used': used,
+      });
+    }
+    await t.update('meds', {'stock': stock}, where: 'id = ?', whereArgs: [medId]);
+    return prev;
+  }
+
+  /// 아직 기록이 없는 것만 한꺼번에 먹은 걸로 남긴다. 새로 남긴 것을 돌려준다.
+  Future<List<Dose>> takeAll(String day, List<Dose> doses, String time) => _db.transaction((t) async {
+    final done = <Dose>[];
+    for (final d in doses) {
+      final exists = await t.query(
+        'dose_logs',
+        where: 'med_id = ? AND day = ? AND slot = ?',
+        whereArgs: [d.med.id, day, d.slot.name],
+      );
+      if (exists.isNotEmpty) continue;
+      await _setLog(t, day, d.med.id, d.slot, DoseLog(taken: true, time: time, dose: d.med.dose, unit: d.med.unit));
+      done.add(d);
+    }
+    return done;
+  });
+
+  /// 30분 미루기. 두 번을 넘으면 false.
+  Future<bool> snooze(String day, Slot slot, DateTime now) => _db.transaction((t) async {
+    final rows = await t.query('snoozes', where: 'day = ? AND slot = ?', whereArgs: [day, slot.name]);
+    final count = rows.isEmpty ? 0 : rows.first['count'] as int;
+    if (count >= Snooze.maxCount) return false;
+    await t.insert('snoozes', {
+      'day': day,
+      'slot': slot.name,
+      'count': count + 1,
+      'until': now.add(Snooze.delay).millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return true;
+  });
+
+  /// 처음 상태로. 글씨 크기 선택만 남긴다.
+  Future<void> reset() => _db.transaction((t) async {
+    for (final table in ['meds', 'schedules', 'dose_logs', 'snoozes']) {
+      await t.delete(table);
+    }
+    await t.delete('settings', where: "key NOT IN ('big', 'askedBig')");
+  });
+}

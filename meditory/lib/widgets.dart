@@ -1,0 +1,624 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'store.dart';
+import 'theme.dart';
+
+/// 3초 동안 보이는 안내. [undo]가 있으면 [되돌리기]가 붙는다.
+void showToast(BuildContext context, String message, [Undo? undo]) => toaster(context)(message, undo);
+
+/// 저장하는 사이에 약 줄이 사라져도 안내를 띄울 수 있게 미리 잡아 둔다.
+void Function(String message, Undo? undo) toaster(BuildContext context) {
+  final messenger = ScaffoldMessenger.of(context), s = Sz.of(context);
+  return (message, undo) => messenger
+    ..removeCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 3),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: C.text,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(message, style: ts(s.button, color: Colors.white)),
+              ),
+              if (undo != null)
+                TextTap(
+                  '되돌리기',
+                  color: const Color(0xFFF6CF94),
+                  weight: bold,
+                  onTap: () {
+                    messenger.hideCurrentSnackBar();
+                    undo();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+}
+
+/// 누르는 곳은 언제나 48 이상. 보이는 모양은 [child] 크기 그대로.
+class Tap extends StatelessWidget {
+  const Tap({super.key, required this.onTap, required this.child, this.label, this.selected, this.min = 48});
+  final VoidCallback onTap;
+  final Widget child;
+  final String? label;
+  final bool? selected;
+  final double min;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: label,
+    selected: selected,
+    excludeSemantics: label != null,
+    onTap: label == null ? null : onTap,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minWidth: min, minHeight: min),
+        child: Center(widthFactor: 1, heightFactor: 1, child: child),
+      ),
+    ),
+  );
+}
+
+/// 알약 모양 버튼(복용).
+class PillButton extends StatelessWidget {
+  const PillButton(this.text, {super.key, required this.onTap, this.label});
+  final String text;
+
+  /// 화면 읽기용. 어느 약의 버튼인지 알려 준다.
+  final String? label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    return Tap(
+      label: label,
+      onTap: onTap,
+      child: Container(
+        constraints: BoxConstraints(minHeight: s.buttonHeight),
+        padding: EdgeInsets.symmetric(horizontal: s.big ? 20 : 14, vertical: 4),
+        decoration: BoxDecoration(
+          color: C.acorn,
+          borderRadius: BorderRadius.circular(99),
+          boxShadow: const [BoxShadow(color: C.acornDark, offset: Offset(0, 2))],
+        ),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Text(
+            text,
+            style: ts(s.button, color: Colors.white, weight: bold),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 글씨만 있는 버튼.
+class TextTap extends StatelessWidget {
+  const TextTap(
+    this.text, {
+    super.key,
+    required this.onTap,
+    this.label,
+    this.color = C.sub,
+    this.size,
+    this.weight = FontWeight.w500,
+  });
+  final String text;
+  final String? label;
+  final VoidCallback onTap;
+  final Color color;
+  final double? size;
+  final FontWeight weight;
+
+  @override
+  Widget build(BuildContext context) => Tap(
+    label: label,
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Text(
+        text,
+        style: ts(size ?? Sz.of(context).button, color: color, weight: weight),
+      ),
+    ),
+  );
+}
+
+/// 넓은 버튼(저장하기, 모두 먹었어요).
+class WideButton extends StatelessWidget {
+  const WideButton(
+    this.text, {
+    super.key,
+    required this.onTap,
+    this.dim = false,
+    this.height = 54,
+    this.size,
+    this.color = C.acorn,
+  });
+  final String text;
+  final VoidCallback onTap;
+  final bool dim;
+  final double height;
+  final double? size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Tap(
+    onTap: onTap,
+    child: Container(
+      width: double.infinity,
+      constraints: BoxConstraints(minHeight: height),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: dim ? const Color(0xFFDDBDA4) : color,
+        borderRadius: BorderRadius.circular(height / 3),
+        boxShadow: dim ? null : [BoxShadow(color: Color.lerp(color, Colors.black, .28)!, offset: const Offset(0, 3))],
+      ),
+      child: Center(
+        heightFactor: 1,
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: ts(size ?? (Sz.of(context).big ? 20 : 17), color: Colors.white, weight: bold),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 흰 카드. 아래에 얇은 그림자 3.
+class SoftCard extends StatelessWidget {
+  const SoftCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+    this.radius = 18,
+    this.color = Colors.white,
+  });
+  final Widget child;
+  final EdgeInsets padding;
+  final double radius;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: padding,
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+      boxShadow: const [BoxShadow(color: C.line, offset: Offset(0, 3))],
+    ),
+    child: child,
+  );
+}
+
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.text, {super.key, this.note});
+  final String text;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 8),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: text,
+              style: ts(s.section, weight: bold),
+            ),
+            if (note != null)
+              TextSpan(
+                text: '  $note',
+                style: ts(s.big ? 16 : 13, color: C.sub),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 민트 동그라미 안의 다람쥐.
+class Squirrel extends StatelessWidget {
+  const Squirrel(this.name, {super.key, required this.size, required this.label});
+  final String name, label;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ClipOval(
+    child: ColoredBox(
+      color: C.mint,
+      child: Image.asset(
+        'assets/images/$name.jpg',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        semanticLabel: label,
+        gaplessPlayback: true,
+      ),
+    ),
+  );
+}
+
+class PillIcon extends StatelessWidget {
+  const PillIcon({super.key, this.color = C.acorn, this.size = 20});
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _PillPainter(color));
+}
+
+class _PillPainter extends CustomPainter {
+  const _PillPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.width / 24;
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2 * k
+      ..strokeCap = StrokeCap.round;
+    canvas
+      ..translate(size.width / 2, size.height / 2)
+      ..rotate(-math.pi / 4)
+      ..drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset.zero, width: 24 * k, height: 9.9 * k),
+          Radius.circular(5 * k),
+        ),
+        p,
+      )
+      ..drawLine(Offset(0, -4.9 * k), Offset(0, 4.9 * k), p);
+  }
+
+  @override
+  bool shouldRepaint(_PillPainter old) => old.color != color;
+}
+
+/// 약 줄 앞의 동그란 알약 그림.
+class PillBadge extends StatelessWidget {
+  const PillBadge({super.key, this.done = false});
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 38,
+    height: 38,
+    decoration: BoxDecoration(shape: BoxShape.circle, color: done ? C.kernel : C.orangeSoft),
+    child: Center(child: PillIcon(color: done ? C.chestnut : C.acorn)),
+  );
+}
+
+class Paw extends StatelessWidget {
+  const Paw({super.key, this.on = true, this.size = 20});
+  final bool on;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.square(size), painter: _PawPainter(on ? C.acorn : const Color(0xFFE9DCC8)));
+}
+
+class _PawPainter extends CustomPainter {
+  const _PawPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..color = color;
+    canvas.scale(size.width / 24);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(12, 16), width: 11.2, height: 9.6), p);
+    canvas.drawCircle(const Offset(4.8, 10.5), 2.3, p);
+    canvas.drawCircle(const Offset(9.3, 6), 2.5, p);
+    canvas.drawCircle(const Offset(14.7, 6), 2.5, p);
+    canvas.drawCircle(const Offset(19.2, 10.5), 2.3, p);
+  }
+
+  @override
+  bool shouldRepaint(_PawPainter old) => old.color != color;
+}
+
+class Acorn extends StatelessWidget {
+  const Acorn({super.key, this.size = 23, this.on = true});
+  final double size;
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: on ? 1 : .28,
+    child: CustomPaint(size: Size.square(size), painter: const _AcornPainter()),
+  );
+}
+
+class _AcornPainter extends CustomPainter {
+  const _AcornPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    canvas.drawPath(
+      Path()
+        ..moveTo(5, 10.5)
+        ..lineTo(19, 10.5)
+        ..cubicTo(19, 16.5, 16, 20.5, 12, 22.5)
+        ..cubicTo(8, 20.5, 5, 16.5, 5, 10.5),
+      Paint()..color = const Color(0xFFE2A25C),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(3.5, 10.5)
+        ..cubicTo(3.5, 6, 7, 4, 12, 4)
+        ..cubicTo(17, 4, 20.5, 6, 20.5, 10.5)
+        ..cubicTo(20.5, 11.5, 19.8, 12, 18.9, 12)
+        ..lineTo(5.1, 12)
+        ..cubicTo(4.2, 12, 3.5, 11.5, 3.5, 10.5),
+      Paint()..color = C.chestnut,
+    );
+    canvas.drawLine(
+      const Offset(12, 4),
+      const Offset(12, 1.6),
+      Paint()
+        ..color = C.chestnut
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_AcornPainter old) => false;
+}
+
+class Dot extends StatelessWidget {
+  const Dot(this.color, {super.key, this.size = 8});
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+  );
+}
+
+/// 도토리 모자 머리가 있는 화면 틀. [card]는 머리 아래쪽에 걸쳐 놓인다.
+class CapPage extends StatelessWidget {
+  const CapPage({
+    super.key,
+    required this.title,
+    this.above,
+    this.below,
+    this.actions = const [],
+    this.card,
+    this.overlap = 36,
+    required this.children,
+    this.controller,
+  });
+  final String title;
+  final String? above, below;
+  final List<Widget> actions;
+  final Widget? card;
+  final double overlap;
+  final List<Widget> children;
+  final ScrollController? controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    final top = MediaQuery.paddingOf(context).top;
+    Widget patch(String text, TextStyle style) => Container(
+      color: C.chestnut,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Text(text, style: style),
+    );
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(14, top + 14, 20, card == null ? 34 : 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (above != null) patch(above!, ts(s.big ? 16 : 13, color: C.kernel)),
+                Semantics(
+                  header: true,
+                  child: patch(title, ts(s.title, color: Colors.white, weight: bold, height: 1.35)),
+                ),
+                if (below != null) patch(below!, ts(s.big ? 16 : 13, color: C.kernel)),
+              ],
+            ),
+          ),
+          ...actions,
+        ],
+      ),
+    );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Stack(
+        children: [
+          ListView(
+            controller: controller,
+            padding: const EdgeInsets.only(bottom: 30),
+            children: [
+              _Overlap(
+                overlap: card == null ? 0 : overlap,
+                children: [
+                  CustomPaint(painter: const _CapPainter()),
+                  header,
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: card),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+              ),
+            ],
+          ),
+          // 내려서 볼 때도 시계와 배터리가 또렷하게.
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: top,
+            child: const ColoredBox(color: C.chestnut),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CapPainter extends CustomPainter {
+  const _CapPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = Radius.elliptical(size.width / 2, 26);
+    canvas.clipRRect(RRect.fromRectAndCorners(Offset.zero & size, bottomLeft: r, bottomRight: r));
+    canvas.drawRect(Offset.zero & size, Paint()..color = C.chestnut);
+    final p = Paint()
+      ..color = C.lattice
+      ..strokeWidth = 2;
+    for (var x = -size.height; x < size.width + size.height; x += 14 * math.sqrt2) {
+      canvas.drawLine(Offset(x, 0), Offset(x + size.height, size.height), p);
+      canvas.drawLine(Offset(x, 0), Offset(x - size.height, size.height), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CapPainter old) => false;
+}
+
+/// 자식 셋: 배경, 머리글, 카드. 배경은 카드 위쪽 [overlap]만큼까지 내려온다.
+class _Overlap extends MultiChildRenderObjectWidget {
+  const _Overlap({required this.overlap, required super.children});
+  final double overlap;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderOverlap(overlap);
+  @override
+  void updateRenderObject(BuildContext context, _RenderOverlap r) => r.overlap = overlap;
+}
+
+class _OverlapData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderOverlap extends RenderBox
+    with ContainerRenderObjectMixin<RenderBox, _OverlapData>, RenderBoxContainerDefaultsMixin<RenderBox, _OverlapData> {
+  _RenderOverlap(this._overlap);
+  double _overlap;
+  set overlap(double v) {
+    if (v == _overlap) return;
+    _overlap = v;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _OverlapData) child.parentData = _OverlapData();
+  }
+
+  @override
+  void performLayout() {
+    final w = constraints.maxWidth;
+    final bg = firstChild!, title = childAfter(bg)!, card = childAfter(title)!;
+    title.layout(BoxConstraints.tightFor(width: w), parentUsesSize: true);
+    card.layout(BoxConstraints.tightFor(width: w), parentUsesSize: true);
+    bg.layout(BoxConstraints.tight(Size(w, title.size.height + _overlap)));
+    (card.parentData! as _OverlapData).offset = Offset(0, title.size.height);
+    size = Size(w, title.size.height + card.size.height);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+}
+
+/// 확인 창. 진한 버튼은 언제나 "그대로 두기"다. 지우기를 골랐을 때만 true.
+Future<bool> askBefore(
+  BuildContext context, {
+  required String title,
+  String? name,
+  required String message,
+  required String yes,
+}) async {
+  final s = Sz.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    barrierColor: const Color(0x804A2F1D),
+    builder: (context) => Dialog(
+      backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.all(20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      constraints: BoxConstraints(
+        minWidth: s.dialogWidth,
+        // 폰 글씨를 키우면 창도 넓힌다.
+        maxWidth: s.dialogWidth * MediaQuery.textScalerOf(context).scale(10) / 10,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(14, 16, 14, 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: ts(s.dialogTitle, weight: bold),
+            ),
+            const SizedBox(height: 5),
+            if (name != null)
+              Text(
+                name,
+                textAlign: TextAlign.center,
+                style: ts(s.dialogName, weight: bold),
+              ),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: ts(s.dialogText, color: C.sub, height: 1.5),
+            ),
+            const SizedBox(height: 10),
+            WideButton(
+              '그대로 두기',
+              height: s.big ? 44 : 42,
+              size: s.dialogButton,
+              onTap: () => Navigator.pop(context, false),
+            ),
+            TextTap(
+              yes,
+              color: C.red,
+              weight: bold,
+              size: s.dialogButton - 1,
+              onTap: () => Navigator.pop(context, true),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  return ok ?? false;
+}

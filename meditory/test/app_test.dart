@@ -1,0 +1,166 @@
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meditory/app.dart';
+import 'package:meditory/model.dart';
+import 'package:meditory/store.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'helpers.dart';
+
+const longName = '혈압약 (암로디핀베실산염 5mg) 아침에 드시는 하얀 약';
+
+void main() {
+  setUpAll(sqfliteFfiInit);
+  // 빗나간 누르기는 그냥 넘어가지 않게 실패로 본다.
+  WidgetController.hitTestWarningShouldBeFatal = true;
+
+  Future<Store> start(
+    WidgetTester tester, {
+    bool big = false,
+    double scale = 1,
+    List<String> names = const [longName],
+    bool asked = true,
+  }) async {
+    tester.view
+      ..physicalSize = const Size(360 * 3, 760 * 3)
+      ..devicePixelRatio = 3;
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final store = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => at(today, '09:12'));
+    if (asked) await store.answerBig(big);
+    for (final n in names) {
+      await store.saveMed(null, name: n, dose: 1, unit: '정', meal: '식후', stock: 30, slots: [Slot.morning]);
+    }
+    await tester.pumpWidget(MeditoryApp(store: store));
+    await tester.pumpAndSettle();
+    return store;
+  }
+
+  testWidgets('복용 → 지우기 확인 창 → 되돌리기, 안내는 3초 뒤 사라진다', (tester) async {
+    final store = await start(tester, names: ['비타민D']);
+    await tester.tap(find.text('복용'));
+    await tester.pumpAndSettle();
+    expect(find.text('도토리 1개를 얻었어요!'), findsNWidgets(2)); // 카드와 안내
+    expect(find.text('09:12 복용 · 1정'), findsOneWidget);
+
+    await tester.tap(find.text('먹었어요'));
+    await tester.pumpAndSettle();
+    expect(find.text('먹은 기록을 지울까요?'), findsOneWidget);
+    expect(find.text('오늘 09:12에 먹은 기록이 사라져요.\n이날 얻은 도토리 1개도 함께 빠져요.'), findsOneWidget);
+    await tester.tap(find.text('그대로 두기'));
+    await tester.pumpAndSettle();
+    expect(store.data.allTaken(today), isTrue);
+
+    await tester.tap(find.text('먹었어요'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('기록 지우기'));
+    await tester.pumpAndSettle();
+    expect(store.data.doses(today).single.pending, isTrue);
+    await tester.tap(find.text('되돌리기'));
+    await tester.pumpAndSettle();
+    expect(store.data.allTaken(today), isTrue);
+
+    await tester.tap(find.text('먹었어요'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('기록 지우기'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('되돌리기'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('되돌리기'), findsNothing);
+  });
+
+  testWidgets('처음 켜면 글씨 크기를 한 번 묻고, 빈 바구니에서 약을 담는다', (tester) async {
+    final store = await start(tester, names: [], asked: false);
+    (store.alarms as FakeAlarms).ok = false;
+    await tester.tap(find.text('크게 볼게요'));
+    await tester.pumpAndSettle();
+    expect(store.data.big, isTrue);
+    expect(find.text('바구니가 비어 있어요'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('+ 첫 약 담기'));
+
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+ 첫 약 담기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('저장하기'));
+    await tester.pump();
+    expect(find.text('약 이름을 적어 주세요'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, longName);
+    await tester.pump();
+    await tester.ensureVisible(find.text('편할 때'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('편할 때'));
+    await tester.pump();
+    await tester.tap(find.text('저녁'));
+    await tester.pump();
+    await tester.tap(find.text('저장하기'));
+    await tester.pumpAndSettle();
+    expect(store.data.activeMeds.single.slots, [Slot.evening]);
+    expect(find.text(longName), findsOneWidget);
+    expect((store.alarms as FakeAlarms).asked, 1);
+  });
+
+  // 넘치면 Flutter가 오류를 내므로, 모든 탭을 열어 보는 것만으로 잘림을 잡는다.
+  for (final (big, scale) in [(false, 1.0), (true, 1.0), (false, 1.6), (true, 1.6), (true, 2.0)]) {
+    testWidgets('긴 이름이 안 잘린다: 크게 보기 $big, 폰 글씨 $scale배', (tester) async {
+      final store = await start(tester, big: big, scale: scale, names: [longName, '비타민D']);
+      void nameIsWhole() {
+        final p = tester.renderObject<RenderParagraph>(
+          find.descendant(of: find.text(longName).first, matching: find.byType(RichText)),
+        );
+        expect(p.didExceedMaxLines, isFalse);
+        expect(p.maxLines, isNull);
+      }
+
+      nameIsWhole();
+      await tester.ensureVisible(find.text('복용').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('복용').first);
+      await tester.pumpAndSettle();
+      nameIsWhole();
+      await tester.ensureVisible(find.text('먹었어요').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('먹었어요').first);
+      await tester.pumpAndSettle();
+      expect(find.text('먹은 기록을 지울까요?'), findsOneWidget);
+      await tester.ensureVisible(find.text('그대로 두기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('그대로 두기'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4)); // 안내가 사라질 때까지
+      await tester.pumpAndSettle();
+      for (final tab in ['기록', '내 약', '설정']) {
+        await tester.tap(find.text(tab));
+        await tester.pumpAndSettle();
+        if (tab == '기록') {
+          await tester.ensureVisible(find.text('22'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('22'));
+          await tester.pumpAndSettle();
+        }
+        if (tab == '내 약') {
+          nameIsWhole();
+          await tester.tap(find.text(longName));
+          await tester.pumpAndSettle();
+          await tester.drag(find.byType(ListView), const Offset(0, -900));
+          await tester.pumpAndSettle();
+          await tester.pageBack2();
+        }
+        await tester.drag(find.byType(ListView), const Offset(0, -900));
+        await tester.pumpAndSettle();
+      }
+      expect(store.data.doses(today).where((d) => d.taken), hasLength(1));
+    });
+  }
+}
+
+extension on WidgetTester {
+  Future<void> pageBack2() async {
+    await binding.handlePopRoute();
+    await pumpAndSettle();
+  }
+}
