@@ -1,5 +1,7 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'links.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'time_editor.dart';
@@ -7,7 +9,10 @@ import 'widgets.dart';
 
 /// 07 설정
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.privacy = privacyUrl});
+
+  /// 비어 있으면 처리방침 줄을 숨긴다.
+  final String privacy;
 
   Future<void> _reset(BuildContext context) async {
     final store = StoreScope.of(context);
@@ -20,6 +25,63 @@ class SettingsPage extends StatelessWidget {
     if (!yes) return;
     await store.reset();
     if (context.mounted) showToast(context, '처음 상태로 되돌렸어요');
+  }
+
+  Future<void> _openPrivacy(BuildContext context) async {
+    final toast = toaster(context);
+    if (!await openOutside(Uri.parse(privacy))) toast('인터넷 브라우저를 열 수 없어요', null);
+  }
+
+  Future<void> _contact(BuildContext context) async {
+    if (await openOutside(contactUri) || !context.mounted) return;
+    // 메일 앱이 없는 폰: 주소를 보여 주고 복사할 수 있게 한다.
+    final s = Sz.of(context), toast = toaster(context);
+    await showDialog<void>(
+      context: context,
+      barrierColor: const Color(0x804A2F1D),
+      builder: (context) => Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.all(20),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 22, 18, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '메일 앱을 열 수 없어요',
+                textAlign: TextAlign.center,
+                style: ts(s.dialogTitle + 2, weight: bold),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '아래 주소로 메일을 보내 주세요',
+                textAlign: TextAlign.center,
+                style: ts(s.dialogText + 1, color: C.sub),
+              ),
+              const SizedBox(height: 6),
+              SelectableText(
+                contactEmail,
+                textAlign: TextAlign.center,
+                style: ts(s.body + 1, weight: bold),
+              ),
+              const SizedBox(height: 14),
+              WideButton(
+                '주소 복사',
+                onTap: () async {
+                  await Clipboard.setData(const ClipboardData(text: contactEmail));
+                  toast('주소를 복사했어요', null);
+                  if (context.mounted) Navigator.pop(context);
+                },
+              ),
+              const SizedBox(height: 4),
+              TextTap('닫기', size: s.dialogButton, color: C.chestnut, onTap: () => Navigator.pop(context)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -128,6 +190,21 @@ class SettingsPage extends StatelessWidget {
             ],
           ),
         ),
+        label('앱 정보'),
+        SoftCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Column(
+            children: [
+              if (privacy.isNotEmpty) ...[
+                _InfoRow('개인정보 처리방침', onTap: () => _openPrivacy(context)),
+                const Divider(color: C.line, height: 1),
+              ],
+              _InfoRow('문의하기', note: contactEmail, onTap: () => _contact(context)),
+              const Divider(color: C.line, height: 1),
+              const _InfoRow('앱 버전', value: appVersion == '' ? '-' : appVersion),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -174,5 +251,38 @@ class _ExactRow extends StatelessWidget {
             child: MergeSemantics(child: row),
           )
         : Tap(label: '제시간에 알림 꺼짐, 누르면 폰 설정에서 켜기', onTap: store.openExactSettings, child: row);
+  }
+}
+
+/// 앱 정보의 한 줄. 누를 수 있으면 오른쪽에 화살표가 붙는다.
+class _InfoRow extends StatelessWidget {
+  const _InfoRow(this.title, {this.note, this.value, this.onTap});
+  final String title;
+  final String? note, value;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title, style: ts(s.body, weight: FontWeight.w500)),
+                if (note != null) Text(note!, style: ts(s.big ? 16 : 13, color: C.sub)),
+              ],
+            ),
+          ),
+          if (value != null) Text(value!, style: ts(s.big ? 16 : 13, color: C.sub)),
+          if (onTap != null) const Icon(Icons.chevron_right, color: C.faint),
+        ],
+      ),
+    );
+    return onTap == null ? MergeSemantics(child: row) : Tap(label: title, onTap: onTap!, child: row);
   }
 }

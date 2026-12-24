@@ -1,9 +1,13 @@
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meditory/app.dart';
+import 'package:meditory/links.dart';
 import 'package:meditory/model.dart';
+import 'package:meditory/settings_page.dart';
 import 'package:meditory/store.dart';
+import 'package:meditory/theme.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'helpers.dart';
@@ -142,6 +146,80 @@ void main() {
     expect(alarms.exactAsked, 1);
     expect(find.text('켜짐'), findsOneWidget);
     expect(find.text('약 시간에 맞춰 울려요'), findsOneWidget);
+  });
+
+  group('앱 정보', () {
+    final opened = <Uri>[];
+    var canOpen = true;
+    setUp(() {
+      final real = openOutside;
+      opened.clear();
+      canOpen = true;
+      openOutside = (uri) async {
+        opened.add(uri);
+        return canOpen;
+      };
+      addTearDown(() => openOutside = real);
+    });
+    Future<void> tap(WidgetTester tester, String text) async {
+      await tester.scrollUntilVisible(find.text(text), 200, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('처리방침은 브라우저로, 문의는 메일 앱으로 연다. 메일 앱이 없으면 주소를 복사한다', (tester) async {
+      await start(tester, big: true, width: 320, names: []);
+      await tester.tap(find.text('설정'));
+      await tester.pumpAndSettle();
+      await tap(tester, '개인정보 처리방침');
+      await tap(tester, '문의하기');
+      expect(opened.map((u) => '$u'), [
+        privacyUrl,
+        'mailto:jtytkfkd19@gmail.com?subject=%EB%A9%94%EB%94%94%ED%86%A0%EB%A6%AC%20%EB%AC%B8%EC%9D%98',
+      ]);
+      expect(privacyUrl, startsWith('https://'));
+      expect(find.text('앱 버전'), findsOneWidget);
+
+      canOpen = false;
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+        return null;
+      });
+      await tap(tester, '문의하기');
+      expect(find.text('메일 앱을 열 수 없어요'), findsOneWidget);
+      await tester.tap(find.text('주소 복사'));
+      await tester.pumpAndSettle();
+      expect(copied, 'jtytkfkd19@gmail.com');
+      expect(find.text('메일 앱을 열 수 없어요'), findsNothing);
+    });
+
+    testWidgets('처리방침 주소가 비어 있으면 줄을 숨기고, 있으면 보인다. 브라우저를 못 열면 안내한다', (tester) async {
+      final store = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => at(today, '09:12'));
+      await store.answerBig(true);
+      Widget page(String privacy) => StoreScope(
+        store: store,
+        child: MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(body: SettingsPage(privacy: privacy)),
+        ),
+      );
+      await tester.pumpWidget(page(''));
+      await tester.scrollUntilVisible(find.text('앱 버전'), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text('문의하기'), findsOneWidget);
+      expect(find.text('개인정보 처리방침'), findsNothing);
+
+      await tester.pumpWidget(page('https://example.com/privacy'));
+      await tap(tester, '개인정보 처리방침');
+      expect(opened.single, Uri.parse('https://example.com/privacy'));
+
+      canOpen = false;
+      await tap(tester, '개인정보 처리방침');
+      expect(find.text('인터넷 브라우저를 열 수 없어요'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    });
   });
 
   for (final (big, scale) in [(false, 1.0), (true, 1.0), (true, 1.6)]) {

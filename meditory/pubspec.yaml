@@ -14,6 +14,7 @@ dependencies:
   path: ^1.9.1
   sqflite: ^2.4.8
   timezone: ^0.11.2
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
