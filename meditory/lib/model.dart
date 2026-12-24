@@ -163,6 +163,22 @@ class Med {
   /// 삭제한 날. 이날부터는 먹을 약에서 빠지고 그 전 기록은 남는다.
   final String? endedOn;
 
+  Med withStock(int stock) => Med(
+    id: id,
+    kind: kind,
+    name: name,
+    dose: dose,
+    unit: unit,
+    meal: meal,
+    stock: stock,
+    schedules: schedules,
+    gap: gap,
+    endedOn: endedOn,
+  );
+
+  /// 한 번 먹을 양도 안 남았다.
+  bool get out => stock < dose;
+
   bool get active => endedOn == null;
   bool get rescue => kind == MedKind.asNeeded;
 
@@ -458,6 +474,9 @@ class AppData {
     }
     return n;
   }
+
+  /// 남은 양이 [stock]이 되면 언제까지 먹을 수 있는지(약 채우기).
+  Supply supplyWith(Med m, int stock, String today) => supply(m.withStock(stock), today);
 
   Supply supply(Med m, String today) => m.supply(
     today,

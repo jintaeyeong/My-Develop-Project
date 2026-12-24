@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'med_form.dart';
 import 'model.dart';
+import 'refill.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -129,6 +130,8 @@ class _MedCard extends StatelessWidget {
                   backgroundColor: C.line,
                 ),
               ),
+              // 곧 떨어지거나 다 떨어졌으면 새로 받은 양을 바로 더할 수 있게 한다.
+              if (supply.low) Align(alignment: Alignment.centerRight, child: RefillButton(med)),
             ],
           ),
         ),
@@ -200,6 +203,7 @@ class _RescueCard extends StatelessWidget {
                   backgroundColor: C.line,
                 ),
               ),
+              if (low) Align(alignment: Alignment.centerRight, child: RefillButton(med)),
             ],
           ),
         ),

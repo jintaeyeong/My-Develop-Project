@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
+import 'refill.dart';
 import 'store.dart';
 import 'taken_time.dart';
 import 'theme.dart';
@@ -155,6 +156,19 @@ class DoseRow extends StatelessWidget {
                       Flexible(child: buttons.first),
                       const SizedBox(width: 8),
                       buttons.last,
+                    ],
+                  ),
+                // 약이 다 떨어졌어도 체크는 막지 않는다. 채우는 길만 짧게 보여 준다.
+                if (log == null && m.out && m.active)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          m.stock == 0 ? '약이 다 떨어졌어요' : '남은 약이 모자라요',
+                          style: ts(s.desc, color: C.orange, weight: FontWeight.w500),
+                        ),
+                      ),
+                      RefillButton(m, text: '채우기'),
                     ],
                   ),
               ],

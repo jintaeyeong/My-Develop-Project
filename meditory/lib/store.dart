@@ -221,6 +221,16 @@ class Store extends ChangeNotifier {
     };
   }
 
+  /// 약 채우기: 새로 받은 양을 더한다. 되돌리면 채운 양만 뺀다(그사이 먹은 것은 그대로).
+  Future<Undo> refill(Med m, int amount) async {
+    await _repo.addStock(m.id, amount);
+    await refresh();
+    return () async {
+      await _repo.addStock(m.id, -amount);
+      await refresh();
+    };
+  }
+
   Future<Undo> deleteMed(Med m) async {
     await _repo.endMed(m.id, today);
     await refresh();

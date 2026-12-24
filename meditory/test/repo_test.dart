@@ -305,6 +305,75 @@ void main() {
     expect(s.data.meds.single.stockText, '3정');
   });
 
+  group('약 채우기', () {
+    test('0개에서 채우면 같은 약을 그대로 이어서 쓴다. 지난 기록과 먹는 때는 그대로', () async {
+      var now = at(today, '09:12');
+      final repo = await memoryRepo();
+      final s = await Store.open(repo, FakeAlarms(), clock: () => now);
+      await s.saveMed(null, name: '혈압약', dose: 10, unit: '정', meal: '식후', stock: 10, slots: [Slot.morning]);
+      Med m() => s.data.meds.single;
+      await s.take(today, s.data.doses(today).single);
+      expect((m().stock, m().out, s.data.supply(m(), today).text), (0, true, '남은 약이 모자라요'));
+
+      // 다음 날, 0개. 알림과 체크는 그대로 되고 양은 음수가 되지 않는다.
+      now = at('2026-12-23', '09:30');
+      await s.refresh();
+      expect(s.data.doses('2026-12-23').single.pending, isTrue);
+      await s.take('2026-12-23', s.data.doses('2026-12-23').single);
+      expect((m().stock, s.data.doses('2026-12-23').single.log!.used), (0, 0));
+
+      final id = m().id;
+      final undo = await s.refill(m(), 300);
+      expect((m().id, m().stock, m().name, m().startDay), (id, 300, '혈압약', today));
+      expect(m().slots, [Slot.morning]);
+      expect(s.data.doses(today).single.taken, isTrue); // 지난 기록
+      // 오늘 것은 이미 체크했으니 내일(24일)부터 30일분. 부족 경고가 사라진다.
+      final supply = s.data.supply(m(), '2026-12-23');
+      expect((supply.text, supply.low, m().out), ('1월 22일까지 먹을 수 있어요 (30일분)', false, false));
+
+      // 0개일 때 먹었다고 한 기록을 채운 뒤에 취소해도, 그때 빼지 않은 양을 더하지 않는다.
+      await s.clear('2026-12-23', s.data.doses('2026-12-23').single);
+      expect(m().stock, 300);
+      // 다시 먹으면 이제는 줄어든다.
+      await s.take('2026-12-23', s.data.doses('2026-12-23').single);
+      expect(m().stock, 290);
+
+      // 되돌리기는 채운 양만 뺀다. 그사이 먹은 것은 그대로다(0 아래로는 안 간다).
+      await undo();
+      expect((m().stock, s.data.doses('2026-12-23').single.taken), (0, true));
+
+      // 앱을 다시 열어도 그대로.
+      await s.refill(m(), 55);
+      final again = await Store.open(repo, FakeAlarms(), clock: () => now);
+      expect(again.data.meds.single.stock, 55);
+    });
+
+    test('남은 것에 더하기, 반 알, mL', () async {
+      final s = await storeWith(await memoryRepo(), stock: 2.5, dose: 0.5);
+      Med m() => s.data.meds.single;
+      final undo = await s.refill(m(), 105); // 10.5정
+      expect((m().stockText, s.data.supply(m(), today).text), ('13정', '1월 16일까지 먹을 수 있어요 (26일분)'));
+      await s.take(today, s.data.doses(today).single);
+      await undo();
+      expect(m().stockText, '2정'); // 2.5 - 0.5(먹은 것)
+      await s.saveMed(m(), name: '시럽', dose: 75, unit: 'mL', meal: '식후', stock: 0, slots: [Slot.morning]);
+      await s.refill(m(), 1205);
+      expect(m().stockText, '120.5mL');
+    });
+
+    test('비상약도 채운다', () async {
+      final s = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => at(today, '09:12'));
+      await s.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 10, gap: 0);
+      Med m() => s.data.rescueMeds.single;
+      await s.takeRescue(m(), null);
+      expect((m().stock, m().rescueLow), (0, true));
+      final undo = await s.refill(m(), 100);
+      expect((m().stock, m().rescueLow, s.data.rescues.length, s.data.rescueMeds.length), (100, false, 1, 1));
+      await undo();
+      expect(m().stock, 0);
+    });
+  });
+
   group('비상약', () {
     late DateTime now;
     Future<Store> open(Repo repo) => Store.open(repo, FakeAlarms(), clock: () => now);

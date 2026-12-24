@@ -193,6 +193,10 @@ CREATE TABLE rescue_logs(
     await t.rawUpdate('UPDATE meds SET stock = MAX(stock - ?, 0) WHERE id = ?', [log.used, log.medId]);
   });
 
+  /// 약 채우기: 남은 양에 [amount]를 더한다. 음수면 그만큼 뺀다(되돌리기). 0 아래로는 내려가지 않는다.
+  Future<void> addStock(int medId, int amount) =>
+      _db.rawUpdate('UPDATE meds SET stock = MAX(stock + ?, 0) WHERE id = ?', [amount, medId]);
+
   Future<void> setFlag(String key, bool on) => _setting(_db, key, on ? '1' : '0');
   Future<void> setTime(Slot slot, TimeRange r) {
     if (!r.valid) throw ArgumentError('끝 시간이 시작보다 늦어야 한다');

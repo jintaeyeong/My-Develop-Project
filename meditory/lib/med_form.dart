@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
+import 'refill.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'time_editor.dart';
@@ -141,6 +142,22 @@ class _MedFormState extends State<MedForm> {
   }
 
   bool get _ready => _missing == null;
+
+  /// 남은 양 말고, 언제까지인지 계산하는 데 필요한 칸이 비었다.
+  bool get _missingExceptStock => !doseFits(_dose, _unit) || (!_rescue && (_slots.isEmpty || _days.isEmpty));
+
+  /// 약 채우기: 새로 받은 양을 남은 양 칸에 더한다. 다른 칸에 적던 것은 그대로 두고, 저장해야 반영된다.
+  Future<void> _refill(Supply? Function(int amount) supplyFor) async {
+    final amount = await askRefill(
+      context,
+      name: _name.text.trim().isEmpty ? widget.med!.name : _name.text.trim(),
+      unit: _unit,
+      stock: _stockValue ?? 0,
+      until: supplyFor(0) == null ? null : (total) => supplyFor(total)!.text,
+    );
+    if (amount == null || !mounted) return;
+    setState(() => _stock.text = amountText((_stockValue ?? 0) + amount));
+  }
 
   void _goTo(GlobalKey key) => WidgetsBinding.instance.addPostFrameCallback((_) {
     final target = key.currentContext;
@@ -385,21 +402,24 @@ class _MedFormState extends State<MedForm> {
     final start = _start ?? old?.startDay ?? today;
     // 지금 적은 대로면 언제까지 먹을 수 있는지 바로 보여 준다.
     final stock = _stockValue;
-    Supply? supply;
-    if (_ready && !_rescue && stock != null) {
+    // 남은 양이 [amount]일 때 언제까지 먹을 수 있는지. 내 약 카드와 같은 날짜가 나오게,
+    // 오늘 이미 먹었거나 건너뛴 때는 뺀다.
+    Supply? supplyFor(int amount) {
+      if (_missingExceptStock || _rescue) return null;
       final planned = Med(
         id: old?.id ?? 0,
         name: '',
         dose: _dose,
         unit: _unit,
         meal: _meal,
-        stock: stock,
+        stock: amount,
         schedules: StoreScope.of(context).plannedSchedules(old, _slotList, _dayList, _start),
       );
-      // 내 약 카드와 같은 날짜가 나오게, 오늘 이미 먹었거나 건너뛴 때는 뺀다.
       final settled = old == null ? const <Slot>{} : data.settledSlots(old.id, today);
-      supply = planned.supply(today, leftToday: [...planned.slotsOn(today).where((x) => !settled.contains(x))]);
+      return planned.supply(today, leftToday: [...planned.slotsOn(today).where((x) => !settled.contains(x))]);
     }
+
+    final supply = !_ready || stock == null ? null : supplyFor(stock);
     final otherUnit = !units.contains(_unit);
     // 꼭 적어야 하는 칸은 제목 옆에 빨간 별표를 붙인다(화면 읽기에서는 "필수").
     Widget title(String text, {bool must = false}) => must
@@ -656,6 +676,8 @@ class _MedFormState extends State<MedForm> {
                             Expanded(
                               child: Text(_unit, style: ts(s.big ? 17 : 13, color: C.sub)),
                             ),
+                            // 새로 받은 약을 더한다. 칸에 더한 값이 들어가고, 저장해야 반영된다.
+                            if (old != null) RefillButton(old, text: '+ 채우기', onTap: () => _refill(supplyFor)),
                           ],
                         ),
                         if (supply != null)

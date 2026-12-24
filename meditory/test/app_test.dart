@@ -1937,6 +1937,143 @@ void main() {
     expect(find.text('12월 24일까지 먹을 수 있어요 (2일분)'), findsOneWidget);
   });
 
+  group('약 채우기', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> typeNew(WidgetTester tester, String amount) async {
+      await tester.enterText(find.byKey(const Key('refill')), amount);
+      await tester.pump();
+    }
+
+    for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+      testWidgets('0개인 약: 오늘 줄과 내 약 카드에서 채우고, 되돌릴 수 있다 (크게 보기 $big, 폭 $width)', (tester) async {
+        final store = await start(tester, names: [], big: big, width: width);
+        await store.saveMed(null, name: '혈압약', dose: 10, unit: '정', meal: '식후', stock: 0, slots: [Slot.morning]);
+        await store.saveMed(null, name: '비타민D', dose: 10, unit: '정', meal: '식후', stock: 300, slots: [Slot.morning]);
+        await tester.pumpAndSettle();
+        Med m() => store.data.meds.first;
+
+        // 오늘: 다 떨어진 약 줄에만 안내와 채우기가 있다. 체크는 막지 않는다.
+        expect(find.text('약이 다 떨어졌어요'), findsOneWidget);
+        expect(find.bySemanticsLabel('혈압약 약 채우기'), findsOneWidget);
+        expect(find.bySemanticsLabel('비타민D 약 채우기'), findsNothing);
+        expect(find.bySemanticsLabel('혈압약 복용'), findsOneWidget);
+        await tap(tester, find.bySemanticsLabel('혈압약 약 채우기'));
+
+        // 창: 빈칸으로 시작하고, 값이 없거나 0이면 채워지지 않는다.
+        expect(find.text('약 채우기'), findsOneWidget);
+        expect(find.text('새로 받은 양'), findsOneWidget);
+        expect(find.text('0정 + 0정 = 0정'), findsOneWidget);
+        await tester.tap(find.text('채우기').last);
+        await tester.pumpAndSettle();
+        await typeNew(tester, '0');
+        await tester.tap(find.text('채우기').last);
+        await tester.pumpAndSettle();
+        expect((find.text('약 채우기').evaluate().length, m().stock), (1, 0));
+        await typeNew(tester, '30');
+        expect(find.text('0정 + 30정 = 30정'), findsOneWidget);
+        expect(find.text('1월 20일까지 먹을 수 있어요 (30일분)'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('채우기').last);
+        await tester.pumpAndSettle();
+        expect(m().stock, 300);
+        expect(find.text('약이 다 떨어졌어요'), findsNothing);
+        expect(find.text('혈압약 30정 채웠어요'), findsOneWidget);
+
+        // 되돌리기: 그사이 먹은 것은 그대로 두고 채운 양만 뺀다.
+        await tap(tester, find.bySemanticsLabel('혈압약 복용'));
+        expect(m().stock, 290);
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+        await store.clear(today, store.data.doses(today).first);
+        await store.refill(m(), -300);
+        await tester.pumpAndSettle();
+        expect(m().stock, 0);
+
+        // 내 약 카드: 0개이거나 곧 떨어지는 약에만 "약 채우기"가 있다.
+        await tap(tester, find.text('내 약'));
+        expect(find.text('남은 약이 모자라요'), findsOneWidget);
+        expect(find.text('약 채우기'), findsOneWidget);
+        await tap(tester, find.text('약 채우기'));
+        expect(find.text('약 채우기'), findsNWidgets(2)); // 카드의 버튼과 창 제목
+        await tester.tap(find.text('그만두기'));
+        await tester.pumpAndSettle();
+        expect(m().stock, 0);
+        await tap(tester, find.text('약 채우기'));
+        await typeNew(tester, '2.5');
+        expect(find.text('0정 + 2.5정 = 2.5정'), findsOneWidget);
+        await tester.tap(find.text('채우기').last);
+        await tester.pumpAndSettle();
+        expect((m().stock, m().name), (25, '혈압약'));
+        expect(find.text('약 채우기'), findsOneWidget); // 이틀치라 아직 곧 떨어진다
+        expect(find.text('12월 23일까지 먹을 수 있어요 (2일분)'), findsOneWidget);
+        // 안내의 되돌리기.
+        await tester.tap(find.text('되돌리기'));
+        await tester.pumpAndSettle();
+        expect(m().stock, 0);
+        // 넉넉히 채우면 경고와 버튼이 사라진다.
+        await tap(tester, find.text('약 채우기'));
+        await typeNew(tester, '60');
+        await tester.tap(find.text('채우기').last);
+        await tester.pumpAndSettle();
+        expect((m().stock, find.text('약 채우기').evaluate().length, find.text('곧 떨어져요').evaluate().length), (600, 0, 0));
+        expect(store.data.meds, hasLength(2));
+      });
+    }
+
+    testWidgets('약 수정의 + 채우기: 남은 양 칸에 더해지고, 적던 다른 수정은 그대로이며 저장해야 반영된다', (tester) async {
+      final store = await start(tester, names: []);
+      await store.saveMed(null, name: '시럽', dose: 75, unit: 'mL', meal: '식후', stock: 150, slots: [Slot.morning]);
+      await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 10, gap: 0);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('내 약'));
+      await tap(tester, find.text('시럽'));
+      await tester.enterText(find.byType(TextField).first, '기침 시럽');
+      await tap(tester, find.text('저녁'));
+      await tap(tester, find.text('+ 채우기'));
+      expect(find.text('기침 시럽'), findsNWidgets(2)); // 창에도 고치던 이름
+      await typeNew(tester, '120.5');
+      expect(find.text('15mL + 120.5mL = 135.5mL'), findsOneWidget);
+      // 고치는 중인 먹는 때(하루 2번)로 계산한다: 135.5 / 7.5 = 18번 → 9일분.
+      expect(find.text('12월 30일까지 먹을 수 있어요 (9일분)'), findsNWidgets(1));
+      await tester.tap(find.text('채우기').last);
+      await tester.pumpAndSettle();
+      final stock = find.descendant(of: find.byKey(const Key('stock')), matching: find.byType(TextField));
+      expect(tester.widget<TextField>(stock).controller!.text, '135.5');
+      expect(find.text('기침 시럽'), findsOneWidget);
+      expect((store.data.meds.first.stock, store.data.meds.first.name), (150, '시럽')); // 아직 저장 전
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      final m = store.data.meds.first;
+      expect((m.stock, m.name, m.slots.length), (1355, '기침 시럽', 2));
+
+      // 비상약: 카드와 수정 화면 모두. 날짜 안내는 없다.
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tap(tester, find.bySemanticsLabel('두통약 약 채우기'));
+      await typeNew(tester, '9');
+      expect(find.text('1정 + 9정 = 10정'), findsOneWidget);
+      expect(find.textContaining('먹을 수 있어요'), findsOneWidget); // 뒤의 시럽 카드뿐
+      await tester.tap(find.text('채우기').last);
+      await tester.pumpAndSettle();
+      expect(store.data.rescueMeds.single.stock, 100);
+      expect(find.bySemanticsLabel('두통약 약 채우기'), findsNothing);
+      await tap(tester, find.text('두통약'));
+      expect(find.text('+ 채우기'), findsOneWidget);
+    });
+
+    testWidgets('새 약을 추가할 때는 + 채우기가 없다', (tester) async {
+      await start(tester, names: []);
+      await tap(tester, find.text('+ 첫 약 담기'));
+      expect(find.text('+ 채우기'), findsNothing);
+    });
+  });
+
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {
       final store = await start(tester, big: true, width: 320, names: ['비타민D'], exact: exact);
