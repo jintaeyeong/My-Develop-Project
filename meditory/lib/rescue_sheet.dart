@@ -275,9 +275,14 @@ class _ReasonChip extends StatelessWidget {
         border: Border.all(color: on ? C.violet : C.line),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Text(
-        text,
-        style: ts(Sz.of(context).big ? 18 : 14, color: on ? C.violet : C.text, weight: on ? bold : FontWeight.w400),
+      // 글자를 칸의 가로세로 한가운데에 둔다(그냥 두면 위쪽에 붙는다).
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text(
+          text,
+          style: ts(Sz.of(context).big ? 18 : 14, color: on ? C.violet : C.text, weight: on ? bold : FontWeight.w400),
+        ),
       ),
     ),
   );

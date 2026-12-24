@@ -484,7 +484,24 @@ void main() {
         await tap(tester, find.bySemanticsLabel('비상약 기록하기'));
         expect(find.text('아직 먹은 기록이 없어요'), findsOneWidget);
         expect(find.textContaining('남은 4정', findRichText: true), findsOneWidget);
+        // 이유 버튼의 글자는 칸의 가로세로 한가운데에 있다(고르기 전과 뒤 모두).
+        void centered(String reason) {
+          final chip = tester.getRect(find.ancestor(of: find.text(reason), matching: find.byType(Container)).first);
+          final text = tester.getRect(find.text(reason));
+          expect((text.center.dx - chip.center.dx).abs(), lessThan(0.6));
+          expect((text.center.dy - chip.center.dy).abs(), lessThan(0.6));
+          // 글자 상자가 칸 높이만큼 늘어나 있으면 글자는 그 위쪽에 그려진다. 늘어나지 않았는지도 본다.
+          final p = tester.renderObject<RenderParagraph>(
+            find.descendant(of: find.text(reason), matching: find.byType(RichText)),
+          );
+          expect(p.size.height, closeTo(p.getMaxIntrinsicHeight(p.size.width), 0.6));
+        }
+
+        rescueReasons.forEach(centered);
         // 이유는 안 골라도 되지만, 고르면 기록에 남는다.
+        await tap(tester, find.text('두통'));
+        centered('두통');
+        await tap(tester, find.text('두통')); // 다시 누르면 해제
         await tap(tester, find.text('두통'));
         await tap(tester, find.text('지금 먹었어요'));
         expect(find.text('두통약 기록했어요'), findsOneWidget);
