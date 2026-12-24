@@ -226,7 +226,7 @@ void main() {
     final alarms = store.alarms as FakeAlarms;
     Future<void> add(String name) async {
       final first = find.text('+ 첫 약 담기');
-      await tester.tap(first.evaluate().isNotEmpty ? first : find.byIcon(Icons.add));
+      await tester.tap(first.evaluate().isNotEmpty ? first : find.bySemanticsLabel('약 추가'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, name);
       await tester.tap(find.text('아침'));
@@ -1380,6 +1380,51 @@ void main() {
       expect(find.text(locked), findsNothing);
     });
   });
+
+  for (final (big, width) in [(false, 360.0), (true, 360.0), (true, 320.0)]) {
+    testWidgets('오늘 머리글: 글자 있는 "약 추가" 버튼, 앞날에는 비상약 버튼을 숨긴다 (크게 보기 $big, 폭 $width)', (tester) async {
+      final store = await start(tester, names: ['비타민D'], big: big, width: width);
+      await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 0);
+      await store.takeRescue(store.data.rescueMeds.single, null);
+      await tester.pumpAndSettle();
+      final add = find.bySemanticsLabel('약 추가'), rescue = find.bySemanticsLabel('비상약 기록하기');
+      // 글자가 있고, 두 버튼의 높이가 같고, 누르는 영역은 48 이상이다.
+      expect(find.descendant(of: add, matching: find.text('약 추가')), findsOneWidget);
+      expect(tester.getSize(add).height, tester.getSize(rescue).height);
+      expect(tester.getSize(add).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(add).width, greaterThanOrEqualTo(48));
+      // 버튼 안에서 글자가 세로 한가운데에 있다.
+      for (final (button, text) in [(add, '약 추가'), (rescue, '비상약')]) {
+        final label = find.descendant(of: button, matching: find.text(text));
+        expect((tester.getCenter(label).dy - tester.getCenter(button).dy).abs(), lessThan(0.6));
+      }
+      expect(find.text('발자국에는 안 세요', findRichText: true), findsNothing);
+      expect(find.textContaining('발자국에는'), findsNothing);
+
+      final addAt = tester.getTopLeft(add), date = tester.getRect(find.text('12월 22일 화요일'));
+      // 날짜는 줄이거나 자르지 않는다. 버튼은 날짜 옆이나 아랫줄에 있고 겹치지 않는다.
+      expect(tester.getRect(add).overlaps(date), isFalse);
+
+      // 앞날: 비상약 버튼은 보이지도 눌리지도 않고, "약 추가"는 제자리에 있다.
+      await tester.tap(find.text('26'));
+      await tester.pumpAndSettle();
+      expect(find.text('12월 26일 토요일'), findsOneWidget);
+      expect(tester.getTopLeft(add), addAt);
+      expect(rescue.hitTestable(), findsNothing);
+      expect(add.hitTestable(), findsOneWidget);
+      // 가장 긴 날짜(27일 일요일)에서도 같은 자리.
+      await tester.tap(find.text('27'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(add), addAt);
+
+      // 오늘로 돌아오면 다시 보이고 눌린다.
+      await tester.tap(find.text('22'));
+      await tester.pumpAndSettle();
+      await tester.tap(rescue);
+      await tester.pumpAndSettle();
+      expect(find.text('지금 먹었어요'), findsOneWidget);
+    });
+  }
 
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {

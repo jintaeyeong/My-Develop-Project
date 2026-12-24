@@ -101,8 +101,15 @@ class Sz {
   static bool stacked(BuildContext context) => of(context).big || MediaQuery.textScalerOf(context).scale(10) > 12.5;
 }
 
-TextStyle ts(double size, {Color color = C.text, FontWeight weight = FontWeight.w400, double? height}) =>
-    TextStyle(fontSize: size, color: color, fontWeight: weight, height: height);
+/// 줄 높이를 정해 두고 위아래 여백을 고르게 나눈다. 폰마다 글꼴의 높이가 달라도(안드로이드, 아이폰)
+/// 글자가 버튼이나 배지 안에서 위로 붙지 않고 세로 한가운데에 온다.
+TextStyle ts(double size, {Color color = C.text, FontWeight weight = FontWeight.w400, double? height}) => TextStyle(
+  fontSize: size,
+  color: color,
+  fontWeight: weight,
+  height: height ?? 1.35,
+  leadingDistribution: TextLeadingDistribution.even,
+);
 
 const bold = FontWeight.w700;
 

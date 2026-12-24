@@ -54,35 +54,31 @@ class TodayPage extends StatelessWidget {
           ? '먹을 약 · 예정'
           : '그날의 약',
       title: date,
+      // 가장 긴 날짜 기준으로 버튼 자리를 정해, 날짜에 따라 오르내리지 않게 한다.
+      longestTitle: '12월 27일 일요일',
       actions: [
-        Tap(
-          label: '비상약 기록하기',
-          onTap: () => showRescueSheet(context),
-          child: Container(
-            constraints: BoxConstraints(minHeight: s.big ? 38 : 34),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(color: C.violetSoft, borderRadius: BorderRadius.circular(99)),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const KitIcon(size: 16),
-                const SizedBox(width: 5),
-                Text(
-                  '비상약',
-                  style: ts(s.big ? 16 : 13, color: C.violet, weight: bold),
-                ),
-              ],
-            ),
+        // 앞날을 볼 때는 비상약을 기록할 일이 없어 숨긴다. 자리는 남겨 두어 옆 버튼이 움직이지 않는다.
+        Visibility(
+          visible: !future,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: _HeaderButton(
+            '비상약',
+            label: '비상약 기록하기',
+            icon: const KitIcon(size: 16),
+            color: C.violet,
+            fill: C.violetSoft,
+            onTap: () => showRescueSheet(context),
           ),
         ),
-        Tap(
+        _HeaderButton(
+          '약 추가',
           label: '약 추가',
+          icon: Icon(Icons.add, size: s.big ? 20 : 18, color: C.chestnut),
+          color: C.chestnut,
+          fill: C.kernel,
           onTap: () => MedForm.open(context),
-          child: const CircleAvatar(
-            radius: 17,
-            backgroundColor: C.kernel,
-            child: Icon(Icons.add, size: 22, color: C.chestnut),
-          ),
         ),
       ],
       card: SoftCard(
@@ -125,7 +121,7 @@ class TodayPage extends StatelessWidget {
         const SizedBox(height: 14),
         _Week(day: day, onDay: onDay),
         if (rescues.isNotEmpty) ...[
-          SectionTitle('${isToday ? '오늘' : '이날'} 먹은 비상약', note: '발자국에는 안 세요'),
+          SectionTitle('${isToday ? '오늘' : '이날'} 먹은 비상약'),
           for (final r in rescues) RescueRow(r, key: ValueKey(('rescue', r.id))),
         ],
         for (final g in sorted) ...[
@@ -293,6 +289,50 @@ class _Empty extends StatelessWidget {
         const SizedBox(height: 24),
         WideButton('+ 첫 약 담기', onTap: () => MedForm.open(context)),
       ],
+    );
+  }
+}
+
+/// 머리글의 알약 모양 버튼(비상약, 약 추가). 둘의 높이와 모양이 같다.
+class _HeaderButton extends StatelessWidget {
+  const _HeaderButton(
+    this.text, {
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.fill,
+    required this.onTap,
+  });
+  final String text, label;
+  final Widget icon;
+  final Color color, fill;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    return Tap(
+      label: label,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: Container(
+          constraints: BoxConstraints(minHeight: s.big ? 38 : 34),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(99)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              icon,
+              const SizedBox(width: 4),
+              Text(
+                text,
+                style: ts(s.big ? 16 : 13, color: color, weight: bold),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -19,7 +19,7 @@ void main() {
     }
     Future<void> add(String name, List<String> slots) async {
       final first = find.text('+ 첫 약 담기');
-      await tester.tap(first.evaluate().isNotEmpty ? first : find.byIcon(Icons.add).first);
+      await tester.tap(first.evaluate().isNotEmpty ? first : find.bySemanticsLabel('약 추가').first);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, name);
       FocusManager.instance.primaryFocus?.unfocus();

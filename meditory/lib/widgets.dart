@@ -514,6 +514,7 @@ class CapPage extends StatelessWidget {
     this.above,
     this.below,
     this.actions = const [],
+    this.longestTitle,
     this.card,
     this.overlap = 36,
     required this.children,
@@ -524,6 +525,9 @@ class CapPage extends StatelessWidget {
   /// 제목 위의 작은 글과 아래의 설명.
   final String? above, below;
   final List<Widget> actions;
+
+  /// 제목이 날짜처럼 길이가 바뀔 때, 그중 가장 긴 것. 버튼 자리를 정하는 데 쓴다.
+  final String? longestTitle;
   final Widget? card;
   final double overlap;
   final List<Widget> children;
@@ -533,32 +537,50 @@ class CapPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Sz.of(context);
     final top = MediaQuery.paddingOf(context).top;
+    final titleStyle = ts(s.title, color: Colors.white, weight: FontWeight.w800);
     final header = Padding(
       padding: EdgeInsets.fromLTRB(20, top + 14, 20, card == null ? 34 : 14),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (above != null)
-                  Text(
-                    above!,
-                    style: ts(s.big ? 18 : 15, color: C.kernel, weight: FontWeight.w600),
-                  ),
-                Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    style: ts(s.title, color: Colors.white, weight: FontWeight.w800, height: 1.35),
-                  ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // 버튼이 제목 옆에 여유 있게 들어가면 한 줄, 아니면 제목 아랫줄에 둔다. 같은 폰에서 날짜가
+          // 바뀔 때마다 버튼이 오르내리지 않게, 가장 긴 제목([longestTitle])의 너비로 판단한다.
+          var titleWidth = 0.0;
+          if (longestTitle != null) {
+            final painter = TextPainter(
+              text: TextSpan(text: longestTitle, style: titleStyle),
+              textDirection: TextDirection.ltr,
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 1,
+            )..layout();
+            titleWidth = math.min(painter.width, box.maxWidth);
+            painter.dispose();
+          }
+          return Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 2,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(minWidth: titleWidth, maxWidth: box.maxWidth),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (above != null)
+                      Text(
+                        above!,
+                        style: ts(s.big ? 18 : 15, color: C.kernel, weight: FontWeight.w600),
+                      ),
+                    Semantics(header: true, child: Text(title, style: titleStyle)),
+                    if (below != null) Text(below!, style: ts(s.big ? 16 : 13, color: C.kernel)),
+                  ],
                 ),
-                if (below != null) Text(below!, style: ts(s.big ? 16 : 13, color: C.kernel)),
-              ],
-            ),
-          ),
-          ...actions,
-        ],
+              ),
+              if (actions.isNotEmpty) Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+            ],
+          );
+        },
       ),
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
