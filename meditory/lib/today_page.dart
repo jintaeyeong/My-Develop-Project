@@ -57,9 +57,9 @@ class TodayPage extends StatelessWidget {
       // 가장 긴 날짜 기준으로 버튼 자리를 정해, 날짜에 따라 오르내리지 않게 한다.
       longestTitle: '12월 27일 일요일',
       actions: [
-        // 앞날을 볼 때는 비상약을 기록할 일이 없어 숨긴다. 자리는 남겨 두어 머리글 높이가 그대로다.
+        // 비상약은 오늘에만 기록한다. 지난 날이나 앞날을 볼 때는 숨기되, 자리는 남겨 두어 머리글 높이가 그대로다.
         Visibility(
-          visible: !future,
+          visible: isToday,
           maintainSize: true,
           maintainAnimation: true,
           maintainState: true,
