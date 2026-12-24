@@ -233,13 +233,62 @@ class Store extends ChangeNotifier {
     };
   }
 
-  Future<Undo> deleteMed(Med m) async {
+  /// 그만 먹기: 지난 약으로 옮긴다. 알림은 멈추고 기록은 남는다.
+  Future<Undo> stopMed(Med m) async {
     await _repo.endMed(m.id, today);
     await refresh();
     return () async {
       await _repo.endMed(m.id, null);
       await refresh();
     };
+  }
+
+  /// 지난 약을 다시 먹을 때의 일정. 그만두었던 기간은 먹을 약이 없는 날로 남겨 놓침으로 세지 않는다.
+  List<Schedule> revivedSchedules(Med old, List<Slot> slots, List<int> days) {
+    final ended = old.endedOn ?? today;
+    return [
+      for (final s in old.schedules)
+        if (s.from.compareTo(ended) < 0) s,
+      if (ended.compareTo(today) < 0) Schedule(ended, const [], days: days),
+      Schedule(today, slots, days: days),
+    ];
+  }
+
+  /// 다시 먹기: 지난 약을 오늘부터 다시 약통에 둔다. 예전 기록은 그대로 이어진다.
+  Future<void> reviveMed(
+    Med old, {
+    required MedKind kind,
+    required String name,
+    required int dose,
+    required String unit,
+    required String meal,
+    required int stock,
+    required List<Slot> slots,
+    required List<int> days,
+    required int gap,
+  }) async {
+    if (old.rescue) {
+      await _repo.saveRescueMed(id: old.id, name: name, dose: dose, unit: unit, stock: stock, gap: gap, revive: true);
+    } else {
+      await _repo.saveDailyMed(
+        id: old.id,
+        kind: kind,
+        name: name,
+        dose: dose,
+        unit: unit,
+        meal: meal,
+        stock: stock,
+        schedules: revivedSchedules(old, slots, days),
+        revive: true,
+      );
+    }
+    await refresh();
+  }
+
+  /// 완전히 지우기: 약과 먹은 기록을 모두 지운다. 되돌릴 수 없다.
+  Future<void> purgeMed(Med m) async {
+    await _repo.purgeMed(m.id);
+    await refresh();
   }
 
   Future<void> setTime(Slot s, TimeRange r) async {

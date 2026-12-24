@@ -211,6 +211,51 @@ class WideButton extends StatelessWidget {
   );
 }
 
+/// 갈색 머리글 오른쪽의 알약 모양 버튼(오늘의 "비상약 복용", 약통의 "지난 약").
+class HeaderButton extends StatelessWidget {
+  const HeaderButton(
+    this.text, {
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.fill,
+    required this.onTap,
+  });
+  final String text, label;
+  final Widget icon;
+  final Color color, fill;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    return Tap(
+      label: label,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: Container(
+          constraints: BoxConstraints(minHeight: s.big ? 38 : 34),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(99)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              icon,
+              const SizedBox(width: 4),
+              Text(
+                text,
+                style: ts(s.big ? 16 : 13, color: color, weight: bold),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 흰 카드. 아래에 얇은 그림자 3.
 class SoftCard extends StatelessWidget {
   const SoftCard({

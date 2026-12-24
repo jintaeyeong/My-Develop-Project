@@ -49,7 +49,11 @@ Future<void> offerExactAlarms(BuildContext context, Store store) async {
 
 /// 02 약 추가·수정
 class MedForm extends StatefulWidget {
-  const MedForm({super.key, this.med, this.kind = MedKind.daily, this.onAddedDaily});
+  const MedForm({super.key, this.med, this.kind = MedKind.daily, this.onAddedDaily, this.revive = false});
+
+  /// 지난 약을 다시 먹는다: 같은 설정으로 열되 시작하는 날은 오늘, 남은 양은 빈칸이다.
+  /// 저장해야 약통으로 돌아오고, 그냥 나가면 지난 약에 그대로 있다.
+  final bool revive;
   final Med? med;
 
   /// 새 약을 담을 때 처음 골라 둘 종류.
@@ -57,6 +61,11 @@ class MedForm extends StatefulWidget {
 
   /// 평소 먹는 약을 새로 저장할 때마다 부른다.
   final VoidCallback? onAddedDaily;
+
+  /// 지난 약을 다시 먹는 화면을 연다. 저장했으면 true.
+  static Future<bool> openRevive(BuildContext context, Med med) async =>
+      await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => MedForm(med: med, revive: true))) ??
+      false;
 
   static Future<void> open(BuildContext context, [Med? med, MedKind kind = MedKind.daily]) async {
     final store = StoreScope.of(context), nav = Navigator.of(context);
@@ -77,7 +86,9 @@ class MedForm extends StatefulWidget {
 class _MedFormState extends State<MedForm> {
   late final _name = TextEditingController(text: widget.med?.name);
   // 새 약의 남은 양은 빈칸으로 시작한다. 적어야 저장할 수 있다(0도 적은 값이다).
-  late final _stock = TextEditingController(text: widget.med == null ? '' : amountText(widget.med!.stock));
+  late final _stock = TextEditingController(
+    text: widget.med == null || widget.revive ? '' : amountText(widget.med!.stock),
+  );
   late int _dose = widget.med?.dose ?? amountScale;
   late String _unit = widget.med?.unit ?? '정';
 
@@ -339,6 +350,25 @@ class _MedFormState extends State<MedForm> {
     if (_saving) return;
     final name = _name.text.trim(), stock = _stockValue!;
     final store = StoreScope.of(context), med = widget.med;
+    if (widget.revive) {
+      _saving = true;
+      final toast = toaster(context), nav = Navigator.of(context);
+      await store.reviveMed(
+        med!,
+        kind: _kind,
+        name: name,
+        dose: _dose,
+        unit: _unit,
+        meal: _meal,
+        stock: stock,
+        slots: _slotList,
+        days: _dayList,
+        gap: _gap,
+      );
+      toast('$name 약통으로 돌아왔어요', null);
+      if (nav.mounted) nav.pop(true);
+      return;
+    }
     var fill = false;
     if (!_rescue) {
       // 시작하는 날이 지난 날이라 기록 없는 날이 새로 생기면, 먹은 걸로 채울지 먼저 묻는다.
@@ -381,18 +411,25 @@ class _MedFormState extends State<MedForm> {
   }
 
   Future<void> _delete() async {
-    final store = StoreScope.of(context);
-    final undo = await store.deleteMed(widget.med!);
-    if (!mounted) return;
-    showToast(context, '${widget.med!.name} 삭제했어요', undo);
-    Navigator.pop(context);
+    final store = StoreScope.of(context), toast = toaster(context), nav = Navigator.of(context);
+    final yes = await askBefore(
+      context,
+      title: '지난 약으로 옮길까요?',
+      name: widget.med!.name,
+      message: '알림은 멈추고 기록은 남아요.\n약통 위의 "지난 약"에서 다시 볼 수 있어요.',
+      yes: '지난 약으로 옮기기',
+    );
+    if (!yes) return;
+    final undo = await store.stopMed(widget.med!);
+    toast('${widget.med!.name} 지난 약으로 옮겼어요', undo);
+    if (nav.mounted) nav.pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final data = StoreScope.of(context).data, s = Sz.of(context);
     final today = StoreScope.of(context).today, old = widget.med;
-    final start = _start ?? old?.startDay ?? today;
+    final start = widget.revive ? today : (_start ?? old?.startDay ?? today);
     // 지금 적은 대로면 언제까지 먹을 수 있는지 바로 보여 준다.
     final stock = _stockValue;
     // 남은 양이 [amount]일 때 언제까지 먹을 수 있는지. 내 약 카드와 같은 날짜가 나오게,
@@ -406,7 +443,9 @@ class _MedFormState extends State<MedForm> {
         unit: _unit,
         meal: _meal,
         stock: amount,
-        schedules: StoreScope.of(context).plannedSchedules(old, _slotList, _dayList, _start),
+        schedules: widget.revive
+            ? StoreScope.of(context).revivedSchedules(old!, _slotList, _dayList)
+            : StoreScope.of(context).plannedSchedules(old, _slotList, _dayList, _start),
       );
       final settled = old == null ? const <Slot>{} : data.settledSlots(old.id, today);
       return planned.supply(today, leftToday: [...planned.slotsOn(today).where((x) => !settled.contains(x))]);
@@ -476,7 +515,9 @@ class _MedFormState extends State<MedForm> {
                     ),
                     Expanded(
                       child: Text(
-                        widget.med == null
+                        widget.revive
+                            ? '다시 먹기'
+                            : widget.med == null
                             ? '약 추가'
                             : switch (_kind) {
                                 MedKind.asNeeded => '비상약 수정',
@@ -681,7 +722,8 @@ class _MedFormState extends State<MedForm> {
                               child: Text(_unit, style: ts(s.big ? 17 : 13, color: C.sub)),
                             ),
                             // 새로 받은 약을 더한다. 칸에 더한 값이 들어가고, 저장해야 반영된다.
-                            if (old != null) RefillButton(old, text: '+ 채우기', onTap: () => _refill(supplyFor)),
+                            if (old != null && !widget.revive)
+                              RefillButton(old, text: '+ 채우기', onTap: () => _refill(supplyFor)),
                           ],
                         ),
                         if (supply != null)
@@ -800,7 +842,9 @@ class _MedFormState extends State<MedForm> {
                             label('먹기 시작하는 날'),
                             Tap(
                               label: '먹기 시작하는 날, ${_startText(start, today)}, 누르면 바꾸기',
-                              onTap: () => _pickStart(today, start),
+                              // 다시 먹는 약은 오늘부터다. 그만두었던 기간은 비워 둔다.
+                              onTap: () =>
+                                  widget.revive ? showToast(context, '다시 먹는 약은 오늘부터 시작해요') : _pickStart(today, start),
                               child: Container(
                                 width: double.infinity,
                                 constraints: const BoxConstraints(minHeight: 48),
@@ -827,11 +871,11 @@ class _MedFormState extends State<MedForm> {
                             ),
                           ],
                         ],
-                        if (widget.med != null)
+                        if (widget.med != null && !widget.revive)
                           Padding(
                             padding: const EdgeInsets.only(top: 22),
                             child: Center(
-                              child: TextTap('이 약 삭제하기', color: C.red, onTap: _delete),
+                              child: TextTap(_rescue ? '지난 약으로 옮기기' : '그만 먹기', color: C.red, onTap: _delete),
                             ),
                           ),
                       ],

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'med_form.dart';
 import 'model.dart';
+import 'past_meds.dart';
 import 'refill.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -16,10 +17,28 @@ class MedsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final data = StoreScope.of(context).data;
+    final past = data.pastMeds.length;
     final meds = data.dailyMeds, supplements = data.supplements, rescues = data.rescueMeds;
     return CapPage(
       title: '내 약통',
       below: '약이 떨어지기 전에 미리 알려 드려요',
+      // 그만 먹는 약을 모아 둔 곳. 없으면 숨기되 자리는 남겨 머리글 높이가 그대로다.
+      actions: [
+        Visibility(
+          visible: past > 0,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: HeaderButton(
+            '지난 약 $past개',
+            label: '지난 약 $past개 보기',
+            icon: const Icon(Icons.inventory_2_outlined, size: 17, color: C.chestnut),
+            color: C.chestnut,
+            fill: C.kernel,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PastMedsPage())),
+          ),
+        ),
+      ],
       children: [
         // 묶음마다 제목과 추가 버튼을 둔다. 버튼은 그 묶음의 종류가 골라진 약 추가를 연다.
         const SectionTitle('평소 먹는 약'),

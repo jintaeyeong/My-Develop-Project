@@ -99,7 +99,7 @@ void main() {
 
   test('약 삭제와 되돌리기', () async {
     final s = await storeWith(await memoryRepo());
-    final undo = await s.deleteMed(s.data.meds.single);
+    final undo = await s.stopMed(s.data.meds.single);
     expect(s.data.activeMeds, isEmpty);
     expect(s.data.doses(today), isEmpty);
     await undo();
@@ -169,7 +169,7 @@ void main() {
     final s = await storeWith(repo);
     expect((s.data.onboarded, s.data.needsOnboarding), (false, false));
     // 약을 지워도 다시 나오지 않는다.
-    await s.deleteMed(s.data.meds.single);
+    await s.stopMed(s.data.meds.single);
     expect(s.data.needsOnboarding, isFalse);
   });
 
@@ -354,6 +354,212 @@ void main() {
     expect((kept.kind, kept.stock, again.data.doses(today).single.log!.time), (MedKind.supplement, 390, '09:12'));
   });
 
+  group('지난 약', () {
+    late DateTime now;
+    Future<String> tempPath() async {
+      final dir = await Directory.systemTemp.createTemp('meditory');
+      addTearDown(() => dir.delete(recursive: true));
+      return '${dir.path}/past.db';
+    }
+
+    test('그만 먹기와 되돌리기: 알림이 멈추고 기록은 남는다. 그날 안 먹은 것은 놓침으로 세지 않는다', () async {
+      now = at(today, '08:00');
+      final s = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => now);
+      await s.saveMed(
+        null,
+        name: '혈압약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 100,
+        slots: [Slot.morning, Slot.evening],
+        start: '2026-12-20',
+      );
+      await s.saveMed(
+        null,
+        name: '비타민D',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 100,
+        slots: [Slot.morning],
+        kind: MedKind.supplement,
+      );
+      final m = s.data.meds.first;
+      await s.take(today, s.data.doses(today).first); // 혈압약 아침
+      expect(planAlarms(s.data, now).any((a) => a.body?.contains('혈압약') ?? false), isTrue);
+
+      final undo = await s.stopMed(m);
+      expect(s.data.pastMeds.single.name, '혈압약');
+      expect(s.data.activeMeds.single.name, '비타민D');
+      // 예약된 알림에서 빠진다.
+      expect(planAlarms(s.data, now).any((a) => a.body?.contains('혈압약') ?? false), isFalse);
+      expect(planAlarms(s.data, now), isNotEmpty);
+      // 오늘: 먹은 아침 기록은 남고, 안 먹은 저녁은 사라진다. 앞날에도 안 나온다.
+      expect(s.data.doses(today).map((d) => (d.med.name, d.slot, d.taken)), [
+        ('혈압약', Slot.morning, true),
+        ('비타민D', Slot.morning, false),
+      ]);
+      expect(s.data.doses('2026-12-23').map((d) => d.med.name), ['비타민D']);
+      // 지난 날 기록에는 예전처럼 보인다.
+      expect(s.data.doses('2026-12-21').map((d) => d.med.name), ['혈압약', '혈압약']);
+      final use = s.data.pastUse(s.data.pastMeds.single);
+      expect((use.count, use.last), (1, at(today, '08:00')));
+
+      await undo();
+      expect((s.data.pastMeds.length, s.data.activeMeds.length, s.data.doses(today).length), (0, 2, 3));
+    });
+
+    test('다시 먹기: 그만두었던 기간은 놓침으로 세지 않고 예전 기록은 이어진다', () async {
+      now = at('2026-12-10', '09:00');
+      final repo = await memoryRepo();
+      final s = await Store.open(repo, FakeAlarms(), clock: () => now);
+      await s.saveMed(
+        null,
+        name: '혈압약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 100,
+        slots: [Slot.morning],
+        start: '2026-12-08',
+      );
+      for (final day in ['2026-12-08', '2026-12-09', '2026-12-10']) {
+        await s.take(day, s.data.doses(day).single, time: '09:00');
+      }
+      now = at('2026-12-12', '09:00');
+      await s.refresh();
+      await s.stopMed(s.data.meds.single); // 11일은 안 먹었고 12일에 그만뒀다
+      now = at(today, '09:00');
+      await s.refresh();
+      final old = s.data.pastMeds.single;
+      expect((old.endedOn, s.data.doses(today).length), ('2026-12-12', 0));
+
+      await s.reviveMed(
+        old,
+        kind: old.kind,
+        name: old.name,
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 300,
+        slots: [Slot.evening],
+        days: everyDay,
+        gap: 0,
+      );
+      final m = s.data.meds.single;
+      expect((m.id, m.active, m.stock, m.startDay, s.data.pastMeds.length), (old.id, true, 300, '2026-12-08', 0));
+      expect(m.slots, [Slot.evening]);
+      // 오늘부터 다시 나온다(바꾼 때로).
+      expect(s.data.doses(today).single.slot, Slot.evening);
+      expect(s.data.doses('2026-12-23').single.slot, Slot.evening);
+      // 예전 기록은 그대로, 그만두기 전에 안 먹은 날은 그대로 놓침.
+      expect(s.data.mark('2026-12-09', today), DayMark.full);
+      expect(s.data.mark('2026-12-11', today), DayMark.missed);
+      // 그만두었던 기간(12일~21일)은 먹을 약이 없는 날이다.
+      for (final day in ['2026-12-12', '2026-12-15', '2026-12-21']) {
+        expect((s.data.doses(day).length, s.data.mark(day, today)), (0, DayMark.none), reason: day);
+      }
+      final month = s.data.month(2026, 12, today);
+      expect((month.total, month.taken), (5, 3)); // 8, 9, 10, 11일과 오늘
+      // 앱을 다시 열어도 같다.
+      final again = await Store.open(repo, FakeAlarms(), clock: () => now);
+      expect(again.data.doses('2026-12-15'), isEmpty);
+      expect(again.data.doses(today).single.slot, Slot.evening);
+      expect(planAlarms(again.data, now).map((a) => a.slot).toSet(), {Slot.evening});
+
+      // 그만둔 날에 바로 다시 먹어도 된다.
+      await again.stopMed(again.data.meds.single);
+      final same = again.data.pastMeds.single;
+      await again.reviveMed(
+        same,
+        kind: same.kind,
+        name: same.name,
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 300,
+        slots: [Slot.morning],
+        days: everyDay,
+        gap: 0,
+      );
+      expect(again.data.doses(today).single.slot, Slot.morning);
+      expect(again.data.doses('2026-12-15'), isEmpty);
+    });
+
+    test('완전히 지우기: 약, 일정, 복용 기록, 비상약 기록이 DB에서 사라진다. 다른 약은 그대로', () async {
+      now = at(today, '09:00');
+      final path = await tempPath();
+      final repo = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+      final s = await Store.open(repo, FakeAlarms(), clock: () => now);
+      await s.saveMed(
+        null,
+        name: '혈압약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 100,
+        slots: [Slot.morning],
+        start: '2026-12-20',
+      );
+      await s.saveMed(null, name: '비타민D', dose: 10, unit: '정', meal: '식후', stock: 100, slots: [Slot.morning]);
+      await s.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 4);
+      for (final d in s.data.doses(today)) {
+        await s.take(today, d);
+      }
+      await s.takeRescue(s.data.rescueMeds.single, '두통');
+      expect(s.data.allTaken(today), isTrue);
+
+      final pill = s.data.meds.first, rescue = s.data.rescueMeds.single;
+      // 약통에 있는 약은 완전히 지우기 전에 지난 약으로 옮긴다.
+      await s.stopMed(pill);
+      await s.stopMed(rescue);
+      expect(s.data.pastMeds.map((m) => m.name), ['두통약', '혈압약']);
+      expect(s.data.pastUse(s.data.pastMeds.first).reasons, ['두통']);
+      await s.purgeMed(pill);
+      await s.purgeMed(rescue);
+      expect((s.data.meds.single.name, s.data.pastMeds.length, s.data.rescues.length), ('비타민D', 0, 0));
+      // 달력과 복용률도 그에 맞게: 지운 약만 먹던 날은 먹을 약이 없던 날이 된다.
+      expect(s.data.mark('2026-12-20', today), DayMark.none);
+      expect((s.data.doses(today).single.med.name, s.data.allTaken(today)), ('비타민D', true));
+      await repo.close();
+
+      final db = await databaseFactoryFfiNoIsolate.openDatabase(path);
+      Future<int> count(String table, String column, int id) async =>
+          (await db.rawQuery('SELECT COUNT(*) AS n FROM $table WHERE $column = ?', [id])).single['n']! as int;
+      for (final id in [pill.id, rescue.id]) {
+        expect(
+          [
+            await count('meds', 'id', id),
+            await count('schedules', 'med_id', id),
+            await count('dose_logs', 'med_id', id),
+            await count('rescue_logs', 'med_id', id),
+          ],
+          [0, 0, 0, 0],
+        );
+      }
+      expect(await count('dose_logs', 'med_id', s.data.meds.single.id), 1);
+      await db.close();
+    });
+
+    test('옛 파일에서 전에 삭제한 약은 지난 약에 나타난다', () async {
+      now = at(today, '10:00');
+      final path = await tempPath();
+      await File('test/fixtures/meditory_v3.db').copy(path);
+      // 옛 버전의 "삭제"는 끝난 날만 적었다.
+      final raw = await databaseFactoryFfiNoIsolate.openDatabase(path);
+      await raw.update('meds', {'ended_on': '2026-12-21'}, where: 'name = ?', whereArgs: ['시럽']);
+      await raw.close();
+      final s = await Store.open(
+        await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate),
+        FakeAlarms(),
+        clock: () => now,
+      );
+      expect(s.data.pastMeds.map((m) => (m.name, m.endedOn, m.kind)), [('시럽', '2026-12-21', MedKind.daily)]);
+      expect(s.data.activeMeds.map((m) => m.name), ['혈압약', '주사']);
+    });
+  });
+
   group('약 채우기', () {
     test('0개에서 채우면 같은 약을 그대로 이어서 쓴다. 지난 기록과 먹는 때는 그대로', () async {
       var now = at(today, '09:12');
@@ -477,7 +683,7 @@ void main() {
       await s.takeRescue(s.data.rescueMeds.single, '몸살·열');
       await s.saveRescueMed(s.data.rescueMeds.single, name: '진통제', dose: 75, unit: 'mL', stock: 1000, gap: 6);
       expect((s.data.rescueMeds.single.doseText, s.data.rescueMeds.single.gap), ('7.5mL', 6));
-      await s.deleteMed(s.data.rescueMeds.single);
+      await s.stopMed(s.data.rescueMeds.single);
       expect(s.data.rescueMeds, isEmpty);
       await repo.close();
 

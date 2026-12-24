@@ -78,6 +78,9 @@ String shortDate(String key) {
   return '${d.month}월 ${d.day}일';
 }
 
+/// "2026년 12월 1일".
+String longDate(String key) => '${dayDate(key).year}년 ${shortDate(key)}';
+
 String weekdayOf(String key) => weekdays[dayDate(key).weekday - 1];
 
 /// 시간대의 시작과 끝(`HH:mm`).
@@ -161,7 +164,7 @@ class Med {
   /// 비상약을 다시 먹기까지의 간격(시간). 0이면 없음.
   final int gap;
 
-  /// 삭제한 날. 이날부터는 먹을 약에서 빠지고 그 전 기록은 남는다.
+  /// 그만 먹기로 한 날(지난 약으로 옮긴 날). 이날부터는 먹을 약에서 빠지고 그 전 기록은 남는다.
   final String? endedOn;
 
   Med withStock(int stock) => Med(
@@ -347,7 +350,7 @@ class AppData {
     this.appLock = false,
   });
 
-  /// 삭제한 약도 들어 있다(지난 기록 때문에).
+  /// 그만 먹는 약(지난 약)도 들어 있다(지난 기록 때문에).
   final List<Med> meds;
   final Map<String, Map<(int, Slot), DoseLog>> logs;
   final Map<(String, Slot), Snooze> snoozes;
@@ -362,6 +365,47 @@ class AppData {
 
   /// 처음 켠 사람에게만 온보딩을 보여 준다. 이미 약이나 기록이 있으면 건너뛴다.
   bool get needsOnboarding => !onboarded && meds.isEmpty && logs.isEmpty && rescues.isEmpty;
+
+  /// 지난 약: 그만 먹기로 한 약. 최근에 그만둔 것부터.
+  List<Med> get pastMeds =>
+      [
+        for (final m in meds)
+          if (!m.active) m,
+      ]..sort((a, b) {
+        final byDay = b.endedOn!.compareTo(a.endedOn!);
+        return byDay != 0 ? byDay : b.id - a.id;
+      });
+
+  /// 그 약을 먹은 횟수와 처음, 마지막으로 먹은 때. 비상약은 적어 둔 이유도.
+  PastUse pastUse(Med m) {
+    if (m.rescue) {
+      final mine = [
+        for (final r in rescues)
+          if (r.medId == m.id) r,
+      ]..sort((a, b) => a.at.compareTo(b.at));
+      return PastUse(
+        count: mine.length,
+        first: mine.isEmpty ? null : mine.first.at,
+        last: mine.isEmpty ? null : mine.last.at,
+        reasons: {
+          for (final r in mine)
+            if (r.reason != null && r.reason!.isNotEmpty) r.reason!,
+        }.toList(),
+      );
+    }
+    var count = 0;
+    DateTime? first, last;
+    for (final MapEntry(key: day, value: byDose) in logs.entries) {
+      for (final MapEntry(key: (id, _), value: log) in byDose.entries) {
+        if (id != m.id || !log.taken) continue;
+        count++;
+        final at = onDay(day, log.time);
+        if (first == null || at.isBefore(first)) first = at;
+        if (last == null || at.isAfter(last)) last = at;
+      }
+    }
+    return PastUse(count: count, first: first, last: last);
+  }
 
   /// 때맞춰 먹는 것 모두: 평소 먹는 약과 영양제.
   List<Med> get activeMeds => [
@@ -505,6 +549,13 @@ class AppData {
     for (final d in doses(day))
       if (d.med.id == id && !d.pending) d.slot,
   };
+}
+
+class PastUse {
+  const PastUse({required this.count, this.first, this.last, this.reasons = const []});
+  final int count;
+  final DateTime? first, last;
+  final List<String> reasons;
 }
 
 class MonthStat {

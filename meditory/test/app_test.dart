@@ -967,7 +967,7 @@ void main() {
         noButtons();
 
         // 약을 지우거나 요일을 고치면 바로 바뀐다.
-        await store.deleteMed(store.data.meds.firstWhere((m) => m.name == '새해약'));
+        await store.stopMed(store.data.meds.firstWhere((m) => m.name == '새해약'));
         final m = store.data.meds.firstWhere((m) => m.name == '월수금약');
         await store.saveMed(
           m,
@@ -2260,6 +2260,192 @@ void main() {
         expect(store.data.dailyMeds, isEmpty);
       });
     }
+  });
+
+  group('지난 약', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+      testWidgets('그만 먹기 → 지난 약 → 다시 먹기, 완전히 지우기 (크게 보기 $big, 폭 $width)', (tester) async {
+        final store = await start(tester, names: [], big: big, width: width);
+        await store.saveMed(
+          null,
+          name: '혈압약',
+          dose: 10,
+          unit: '정',
+          meal: '식전',
+          stock: 100,
+          slots: [Slot.morning, Slot.evening],
+          days: mwf,
+          start: '2026-12-01',
+        );
+        await store.saveMed(
+          null,
+          name: '비타민D',
+          dose: 10,
+          unit: '정',
+          meal: '식후',
+          stock: 300,
+          slots: [Slot.morning],
+          kind: MedKind.supplement,
+        );
+        await store.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 4);
+        await store.takeRescue(store.data.rescueMeds.single, '두통');
+        await tester.pumpAndSettle();
+        await tap(tester, find.text('약통'));
+
+        // 지난 약이 없으면 머리글 버튼이 보이지 않지만, 제목 자리는 같다.
+        final past = find.bySemanticsLabel(RegExp(r'^지난 약 \d+개 보기$'));
+        expect(past.hitTestable(), findsNothing);
+        // 목록을 내려도 비교할 수 있게 머리글 안에서의 자리로 본다.
+        Offset titlePlace() => tester.getTopLeft(find.text('내 약통')) - tester.getTopLeft(find.byKey(const Key('cap')));
+        final titleAt = titlePlace();
+
+        // 약 수정의 "그만 먹기": 확인하고 옮긴다. 어디로 갔는지와 되돌리기를 알려 준다.
+        await tap(tester, find.text('혈압약'));
+        expect(find.text('이 약 삭제하기'), findsNothing);
+        await tap(tester, find.text('그만 먹기'));
+        expect(find.text('지난 약으로 옮길까요?'), findsOneWidget);
+        expect(find.textContaining('알림은 멈추고 기록은 남아요'), findsOneWidget);
+        await tester.tap(find.text('그대로 두기'));
+        await tester.pumpAndSettle();
+        expect(store.data.pastMeds, isEmpty);
+        await tap(tester, find.text('그만 먹기'));
+        await tester.tap(find.text('지난 약으로 옮기기'));
+        await tester.pumpAndSettle();
+        expect(find.text('혈압약 지난 약으로 옮겼어요'), findsOneWidget);
+        expect(store.data.pastMeds.single.name, '혈압약');
+        await tester.tap(find.text('되돌리기'));
+        await tester.pumpAndSettle();
+        expect(store.data.pastMeds, isEmpty);
+
+        // 다시 옮기고, 비상약도 옮긴다(비상약은 "지난 약으로 옮기기").
+        await store.stopMed(store.data.meds.first);
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+        await tap(tester, find.text('두통약'));
+        expect(find.text('그만 먹기'), findsNothing);
+        await tap(tester, find.text('지난 약으로 옮기기'));
+        await tester.tap(find.text('지난 약으로 옮기기').last);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+        expect(find.text('혈압약'), findsNothing);
+
+        // 머리글 오른쪽 버튼: 글자가 있고, 누르는 영역 48 이상, 제목과 겹치지 않는다.
+        expect(find.text('지난 약 2개'), findsOneWidget);
+        expect(tester.getSize(past).height, greaterThanOrEqualTo(48));
+        expect(titlePlace(), titleAt);
+        for (final t in ['내 약통', '약이 떨어지기 전에 미리 알려 드려요']) {
+          expect(tester.getRect(past).overlaps(tester.getRect(find.text(t))), isFalse);
+        }
+        final label = find.text('지난 약 2개');
+        expect((tester.getCenter(label).dy - tester.getCenter(past).dy).abs(), lessThan(0.6));
+        expect(tester.takeException(), isNull);
+
+        // 목록: 최근에 그만둔 것부터(같은 날이면 나중에 옮긴 것), 기간과 함께.
+        await tap(tester, past);
+        expect(find.text('지난 약'), findsOneWidget);
+        expect(tester.getTopLeft(find.text('두통약')).dy, lessThan(tester.getTopLeft(find.text('혈압약')).dy));
+        expect(find.text('2026년 12월 1일 ~ 12월 22일'), findsOneWidget);
+        expect(find.text('2026년 12월 22일 ~ 12월 22일'), findsOneWidget); // 비상약은 처음 먹은 날부터
+
+        // 상세(비상약): 이유가 있고, 값이 없는 줄(먹던 때, 식사)은 없다.
+        await tap(tester, find.text('두통약'));
+        for (final t in ['한 번에 먹던 양', '다시 먹기까지 간격', '4시간', '먹은 횟수', '1번', '먹은 이유', '두통']) {
+          expect(find.text(t), findsOneWidget, reason: t);
+        }
+        expect((find.text('먹던 때').evaluate().length, find.text('식사').evaluate().length), (0, 0));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        // 상세(평소 먹는 약): 먹은 적이 없으면 횟수와 마지막으로 먹은 때 줄이 없다.
+        await tap(tester, find.text('혈압약'));
+        for (final t in ['먹던 때', '아침, 저녁', '먹던 요일', '월·수·금', '식사', '식전', '1정']) {
+          expect(find.text(t), findsOneWidget, reason: t);
+        }
+        expect((find.text('먹은 횟수').evaluate().length, find.text('마지막으로 먹은 때').evaluate().length), (0, 0));
+        expect(tester.takeException(), isNull);
+
+        // 다시 먹기: 같은 설정으로 열리고 남은 양은 빈칸, 시작은 오늘. 저장하지 않고 나오면 그대로 지난 약.
+        await tap(tester, find.text('다시 먹기'));
+        expect(find.text('다시 먹기'), findsOneWidget); // 화면 제목
+        expect(find.text('월·수·금 · 오늘부터 · 식전'), findsOneWidget);
+        expect(
+          tester
+              .widget<TextField>(find.descendant(of: find.byKey(const Key('stock')), matching: find.byType(TextField)))
+              .controller!
+              .text,
+          '',
+        );
+        expect((find.text('그만 먹기').evaluate().length, find.text('+ 채우기').evaluate().length), (0, 0));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('저장하지 않고 나갈까요?'), findsNothing);
+        expect((store.data.pastMeds.length, find.text('완전히 지우기').evaluate().length), (2, 1));
+
+        await tap(tester, find.text('다시 먹기'));
+        await typeStock(tester, '30');
+        await tester.tap(find.text('저장하기'));
+        await tester.pumpAndSettle();
+        // 약통으로 돌아오고, 지난 약 목록에서 빠진다.
+        expect(find.text('혈압약 약통으로 돌아왔어요'), findsOneWidget);
+        final back = store.data.activeMeds.firstWhere((m) => m.name == '혈압약');
+        expect((back.stock, back.startDay), (300, '2026-12-01'));
+        expect(back.days, mwf);
+        expect((store.data.pastMeds.single.name, find.text('혈압약').evaluate().length), ('두통약', 0));
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+
+        // 완전히 지우기: 되돌릴 수 없다고 알리고, 고르면 기록까지 지운다.
+        await tap(tester, find.text('두통약'));
+        await tap(tester, find.text('완전히 지우기'));
+        expect(find.text('완전히 지울까요?'), findsOneWidget);
+        expect(find.textContaining('먹은 기록도 모두 사라지고 되돌릴 수 없어요'), findsOneWidget);
+        expect(find.textContaining('달력, 도토리, 복용률도'), findsOneWidget);
+        await tester.tap(find.text('그대로 두기'));
+        await tester.pumpAndSettle();
+        expect(store.data.rescues, hasLength(1));
+        await tap(tester, find.text('완전히 지우기'));
+        await tester.tap(find.text('완전히 지우기').last);
+        await tester.pumpAndSettle();
+        expect((store.data.pastMeds.length, store.data.rescues.length, store.data.meds.length), (0, 0, 2));
+        expect(find.text('지난 약이 없어요'), findsOneWidget);
+        expect(find.text('되돌리기'), findsNothing);
+        // 약통으로 돌아가면 버튼이 다시 숨는다.
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(past.hitTestable(), findsNothing);
+        expect(find.text('혈압약'), findsOneWidget);
+      });
+    }
+
+    testWidgets('앱 잠금은 지난 약 화면에도 똑같이 걸린다', (tester) async {
+      final lock = FakeLock();
+      final store = await start(tester, names: ['비타민D'], lock: lock, appLock: true);
+      await store.stopMed(store.data.meds.single);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('약통'));
+      await tap(tester, find.text('지난 약 1개'));
+      await tap(tester, find.text('비타민D'));
+      expect(find.text('다시 먹기'), findsOneWidget);
+      lock.pass = false;
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      lock.up += const Duration(minutes: 5);
+      for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('메디토리가 잠겨 있어요'), findsOneWidget);
+      expect((find.text('다시 먹기').evaluate().length, find.text('비타민D').evaluate().length), (0, 0));
+    });
   });
 
   group('설정의 약 시간 알림', () {

@@ -222,9 +222,19 @@ CREATE TABLE rescue_logs(
     required int? stock,
     required List<Schedule> schedules,
     List<(String, Slot, String)> fill = const [],
+    bool revive = false,
   }) => _db.transaction((t) async {
     // 평소 먹는 약과 영양제는 서로 바꿀 수 있다. 기록과 남은 양은 그대로다.
-    final row = {'kind': kind.name, 'name': name, 'dose': dose, 'unit': unit, 'meal': meal, 'stock': ?stock};
+    final row = {
+      'kind': kind.name,
+      'name': name,
+      'dose': dose,
+      'unit': unit,
+      'meal': meal,
+      'stock': ?stock,
+      // 지난 약을 다시 먹는다.
+      if (revive) 'ended_on': null,
+    };
     final medId = id ?? await t.insert('meds', row);
     if (id != null) await t.update('meds', row, where: 'id = ?', whereArgs: [id]);
     await t.delete('schedules', where: 'med_id = ?', whereArgs: [medId]);
@@ -279,14 +289,23 @@ CREATE TABLE rescue_logs(
     required String unit,
     required int stock,
     required int gap,
+    bool revive = false,
   }) async {
-    final row = {'name': name, 'dose': dose, 'unit': unit, 'stock': stock, 'gap': gap};
+    final row = {'name': name, 'dose': dose, 'unit': unit, 'stock': stock, 'gap': gap, if (revive) 'ended_on': null};
     if (id == null) {
       await _db.insert('meds', {...row, 'kind': MedKind.asNeeded.name, 'meal': ''});
     } else {
       await _db.update('meds', row, where: 'id = ?', whereArgs: [id]);
     }
   }
+
+  /// 완전히 지우기: 약과 그 일정, 복용 기록, 비상약 기록을 모두 지운다. 되돌릴 수 없다.
+  Future<void> purgeMed(int id) => _db.transaction((t) async {
+    await t.delete('dose_logs', where: 'med_id = ?', whereArgs: [id]);
+    await t.delete('rescue_logs', where: 'med_id = ?', whereArgs: [id]);
+    await t.delete('schedules', where: 'med_id = ?', whereArgs: [id]);
+    await t.delete('meds', where: 'id = ?', whereArgs: [id]);
+  });
 
   Future<void> endMed(int id, String? day) => _db.update('meds', {'ended_on': day}, where: 'id = ?', whereArgs: [id]);
 

@@ -63,7 +63,14 @@ class TodayPage extends StatelessWidget {
           maintainSize: true,
           maintainAnimation: true,
           maintainState: true,
-          child: _RescueButton(onTap: () => showRescueSheet(context)),
+          child: HeaderButton(
+            '비상약 복용',
+            label: '비상약 먹은 것 기록하기',
+            icon: const KitIcon(size: 16),
+            color: C.violet,
+            fill: C.violetSoft,
+            onTap: () => showRescueSheet(context),
+          ),
         ),
       ],
       card: SoftCard(
@@ -283,40 +290,6 @@ class _Empty extends StatelessWidget {
         const SizedBox(height: 24),
         WideButton('+ 첫 약 담기', onTap: () => MedForm.open(context)),
       ],
-    );
-  }
-}
-
-/// 머리글의 "비상약 복용" 버튼. 비상약 시트를 연다.
-class _RescueButton extends StatelessWidget {
-  const _RescueButton({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = Sz.of(context);
-    return Tap(
-      label: '비상약 먹은 것 기록하기',
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.only(left: 6),
-        child: Container(
-          constraints: BoxConstraints(minHeight: s.big ? 38 : 34),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(color: C.violetSoft, borderRadius: BorderRadius.circular(99)),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const KitIcon(size: 16),
-              const SizedBox(width: 4),
-              Text(
-                '비상약 복용',
-                style: ts(s.big ? 16 : 13, color: C.violet, weight: bold),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
