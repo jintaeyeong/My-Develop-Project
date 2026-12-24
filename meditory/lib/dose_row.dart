@@ -47,7 +47,7 @@ class DoseRow extends StatelessWidget {
     final store = StoreScope.of(context), s = Sz.of(context);
     final m = dose.med, log = dose.log;
     final desc = dose.taken
-        ? '${log!.time} 복용 · ${log.dose}${log.unit}'
+        ? '${log!.time} 복용 · ${doseLabel(log.dose, log.unit)}'
         : '${m.perDayText} · ${m.doseText} · ${m.meal}${log == null ? '' : ' · 건너뜀'}';
     final stacked = dose.pending && Sz.stacked(context);
 

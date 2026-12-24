@@ -16,7 +16,7 @@ class Repo {
     final db = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'meditory.db'),
       options: OpenDatabaseOptions(
-        version: 1,
+        version: 2,
         // 뒤에서 도는 쪽이 닫아도 앱의 연결이 끊기지 않게 따로 연다.
         singleInstance: !background,
         onCreate: (db, _) async {
@@ -35,6 +35,13 @@ CREATE TABLE dose_logs(
 CREATE TABLE snoozes(
   day TEXT NOT NULL, slot TEXT NOT NULL, count INTEGER NOT NULL, until INTEGER NOT NULL, PRIMARY KEY(day, slot))''');
           await db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+        },
+        onUpgrade: (db, from, _) async {
+          if (from < 2) {
+            // 양을 10배 한 정수로 바꿨다(반 알, 7.5mL). 전에 적어 둔 약과 기록도 같은 뜻이 되게 옮긴다.
+            await db.execute('UPDATE meds SET dose = dose * 10, stock = stock * 10');
+            await db.execute('UPDATE dose_logs SET dose = dose * 10, used = used * 10');
+          }
         },
       ),
     );

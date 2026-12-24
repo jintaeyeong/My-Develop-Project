@@ -98,13 +98,13 @@ class _MedCard extends StatelessWidget {
                   Expanded(
                     child: Text('남은 약 · 약 ${med.daysLeft}일치', style: ts(s.desc, color: C.sub)),
                   ),
-                  Text('${med.stock}${med.unit}', style: ts(s.desc, weight: bold)),
+                  Text(med.stockText, style: ts(s.desc, weight: bold)),
                 ],
               ),
               const SizedBox(height: 6),
               ExcludeSemantics(
                 child: LinearProgressIndicator(
-                  value: med.stock / math.max(med.stock, 30),
+                  value: med.stock / math.max(med.stock, 30 * amountScale),
                   minHeight: 6,
                   borderRadius: BorderRadius.circular(3),
                   color: color,

@@ -12,9 +12,18 @@ import 'helpers.dart';
 void main() {
   setUpAll(sqfliteFfiInit);
 
-  Future<Store> storeWith(Repo repo, {int stock = 10, int dose = 1, List<Slot> slots = const [Slot.morning]}) async {
+  /// [stock]과 [dose]는 정 단위로 적는다(저장은 10배 한 정수).
+  Future<Store> storeWith(Repo repo, {num stock = 10, num dose = 1, List<Slot> slots = const [Slot.morning]}) async {
     final s = await Store.open(repo, FakeAlarms(), clock: () => at(today, '09:12'));
-    await s.saveMed(null, name: '혈압약', dose: dose, unit: '정', meal: '식후', stock: stock, slots: slots);
+    await s.saveMed(
+      null,
+      name: '혈압약',
+      dose: (dose * 10).round(),
+      unit: '정',
+      meal: '식후',
+      stock: (stock * 10).round(),
+      slots: slots,
+    );
     return s;
   }
 
@@ -24,29 +33,30 @@ void main() {
     int stock() => s.data.meds.single.stock;
 
     await s.take(today, dose());
-    expect((dose().taken, dose().log!.time, stock()), (true, '09:12', 9));
+    expect((dose().taken, dose().log!.time, stock()), (true, '09:12', 90));
     expect(s.data.allTaken(today), isTrue);
 
     final undo = await s.clear(today, dose());
-    expect((dose().pending, stock(), s.data.allTaken(today)), (true, 10, false));
+    expect((dose().pending, stock(), s.data.allTaken(today)), (true, 100, false));
 
     await undo();
-    expect((dose().taken, dose().log!.time, stock()), (true, '09:12', 9));
+    expect((dose().taken, dose().log!.time, stock()), (true, '09:12', 90));
   });
 
   test('남은 양은 0 아래로 안 가고, 지우면 뺀 만큼만 돌아온다', () async {
     final s = await storeWith(await memoryRepo(), stock: 1, dose: 2);
     await s.take(today, s.data.doses(today).single);
     expect(s.data.meds.single.stock, 0);
+    expect(s.data.doses(today).single.log!.used, 10); // 2정을 먹었다고 적었지만 뺀 것은 남아 있던 1정
     await s.clear(today, s.data.doses(today).single);
-    expect(s.data.meds.single.stock, 1);
+    expect(s.data.meds.single.stock, 10);
   });
 
   test('건너뛰기는 남은 양을 줄이지 않는다', () async {
     final s = await storeWith(await memoryRepo());
     final undo = await s.skip(today, s.data.doses(today).single);
     expect(s.data.doses(today).single.log!.taken, isFalse);
-    expect(s.data.meds.single.stock, 10);
+    expect(s.data.meds.single.stock, 100);
     await undo();
     expect(s.data.doses(today).single.pending, isTrue);
   });
@@ -66,7 +76,7 @@ void main() {
 
     final d = await (await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate)).load();
     expect(d.activeMeds.single.name, '혈압약');
-    expect(d.activeMeds.single.stock, 9);
+    expect(d.activeMeds.single.stock, 90);
     expect(d.doses(today).map((x) => (x.slot, x.log?.time)), [(Slot.morning, '09:12'), (Slot.evening, null)]);
     expect((d.big, d.hideNames, d.alarm), (true, true, false));
     expect(d.times[Slot.evening]!.text, '19:00~22:30');
@@ -82,7 +92,7 @@ void main() {
     final s = await storeWith(await memoryRepo());
     await s.take(today, s.data.doses(today).single);
     final m = s.data.meds.single;
-    await s.saveMed(m, name: m.name, dose: 1, unit: '정', meal: '식후', stock: m.stock, slots: [Slot.evening]);
+    await s.saveMed(m, name: m.name, dose: 10, unit: '정', meal: '식후', stock: m.stock, slots: [Slot.evening]);
     expect(s.data.doses(today).map((d) => (d.slot, d.taken)), [(Slot.morning, true), (Slot.evening, false)]);
     expect(s.data.doses('2026-12-23').map((d) => d.slot), [Slot.evening]);
   });
@@ -104,7 +114,7 @@ void main() {
       await applyAlarmAction(repo, actionTakeAll, t, at(today, '09:20'));
     }
     await s.refresh();
-    expect((s.data.doses(today).single.log!.time, s.data.meds.single.stock), ('09:20', 9));
+    expect((s.data.doses(today).single.log!.time, s.data.meds.single.stock), ('09:20', 90));
   });
 
   test('30분 미루기는 두 번까지', () async {
@@ -161,5 +171,66 @@ void main() {
     // 약을 지워도 다시 나오지 않는다.
     await s.deleteMed(s.data.meds.single);
     expect(s.data.needsOnboarding, isFalse);
+  });
+
+  test('반 알을 여러 번 먹고 지워도 남은 양이 정확히 돌아온다', () async {
+    final s = await storeWith(await memoryRepo(), stock: 14.5, dose: 0.5, slots: Slot.timedSlots);
+    final undos = <Undo>[];
+    for (final d in s.data.doses(today)) {
+      undos.add(await s.take(today, d));
+    }
+    expect(s.data.meds.single.stockText, '13정');
+    expect(s.data.doses(today).map((d) => (d.log!.dose, d.log!.used)), everyElement((5, 5)));
+    await s.clear(today, s.data.doses(today).first);
+    expect(s.data.meds.single.stockText, '13.5정');
+    await undos[1](); // 점심 것 되돌리기
+    await s.clear(today, s.data.doses(today).last);
+    expect(s.data.meds.single.stock, 145);
+  });
+
+  test('약의 단위와 양을 나중에 바꿔도 지난 기록은 먹었던 때 그대로다', () async {
+    final s = await storeWith(await memoryRepo(), stock: 10, dose: 1.5);
+    await s.take(today, s.data.doses(today).single);
+    final m = s.data.meds.single;
+    await s.saveMed(m, name: m.name, dose: 75, unit: 'mL', meal: m.meal, stock: 1000, slots: m.slots);
+    final log = s.data.doses(today).single.log!;
+    expect((doseLabel(log.dose, log.unit), s.data.meds.single.doseText), ('1알 반', '7.5mL'));
+    // 지우면 그때 뺀 만큼(1.5)만 돌아온다.
+    await s.clear(today, s.data.doses(today).single);
+    expect(s.data.meds.single.stockText, '101.5mL');
+  });
+
+  test('옛 버전(DB 1)으로 만든 파일을 열면 약과 기록이 그대로 남는다', () async {
+    final dir = await Directory.systemTemp.createTemp('meditory');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/old.db';
+    await File('test/fixtures/meditory_v1.db').copy(path);
+
+    final repo = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+    final s = await Store.open(repo, FakeAlarms(), clock: () => at(today, '10:00'));
+    expect(s.data.meds.map((m) => (m.name, m.doseText, m.stockText)), [
+      ('혈압약', '1정', '29정'),
+      ('유산균', '2포', '1포'),
+      ('시럽', '2병', '0병'),
+    ]);
+    final logs = {for (final d in s.data.doses(today)) (d.med.name, d.slot): d.log};
+    expect(logs[('혈압약', Slot.morning)]!.used, 10);
+    expect((logs[('혈압약', Slot.evening)]!.taken, logs[('혈압약', Slot.evening)]!.used), (false, 0));
+    expect((logs[('시럽', Slot.lunch)]!.dose, logs[('시럽', Slot.lunch)]!.used), (20, 10)); // 1병만 남아 있었다
+    expect((s.data.big, s.data.onboarded, s.data.times[Slot.evening]!.text), (true, true, '19:00~22:30'));
+
+    // 옮긴 뒤에도 지우면 그때 뺀 만큼 돌아오고, 반 알로 바꿔 먹을 수 있다.
+    await s.clear(today, s.data.doses(today).firstWhere((d) => d.med.name == '시럽'));
+    expect(s.data.meds.last.stockText, '1병');
+    final m = s.data.meds.first;
+    await s.saveMed(m, name: m.name, dose: 5, unit: '정', meal: m.meal, stock: m.stock, slots: m.slots);
+    await s.clear(today, s.data.doses(today).firstWhere((d) => d.med.name == '혈압약' && d.slot == Slot.evening));
+    await s.take(today, s.data.doses(today).firstWhere((d) => d.med.name == '혈압약' && d.slot == Slot.evening));
+    expect(s.data.meds.first.stockText, '28.5정');
+    await repo.close();
+
+    // 한 번 옮긴 파일을 다시 열어도 또 곱해지지 않는다.
+    final again = await (await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate)).load();
+    expect(again.meds.first.stockText, '28.5정');
   });
 }

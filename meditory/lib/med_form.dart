@@ -65,9 +65,12 @@ class MedForm extends StatefulWidget {
 
 class _MedFormState extends State<MedForm> {
   late final _name = TextEditingController(text: widget.med?.name);
-  late final _stock = TextEditingController(text: '${widget.med?.stock ?? 30}');
-  late int _dose = widget.med?.dose ?? 1;
+  late final _stock = TextEditingController(text: amountText(widget.med?.stock ?? 30 * amountScale));
+  late int _dose = widget.med?.dose ?? amountScale;
   late String _unit = widget.med?.unit ?? '정';
+
+  /// mL처럼 양을 직접 적는 단위에서 쓴다.
+  late final _doseText = TextEditingController(text: amountText(_dose));
   late String _meal = widget.med?.meal ?? '식후';
   late Set<Slot> _slots = {...?widget.med?.slots};
   bool _editTimes = false, _saving = false;
@@ -76,11 +79,28 @@ class _MedFormState extends State<MedForm> {
   void dispose() {
     _name.dispose();
     _stock.dispose();
+    _doseText.dispose();
     super.dispose();
   }
 
-  int get _stockValue => int.tryParse(_stock.text) ?? 0;
-  bool get _ready => _name.text.trim().isNotEmpty && _slots.isNotEmpty;
+  int get _stockValue => parseAmount(_stock.text) ?? 0;
+  bool get _ready => _name.text.trim().isNotEmpty && _slots.isNotEmpty && doseFits(_dose, _unit);
+
+  /// 단위를 바꾼다. 그 단위에서 안 되는 양(예: 반 알에서 캡슐)이면 1로 맞춘다.
+  void _setUnit(String unit) => setState(() {
+    _unit = unit;
+    if (!doseFits(_dose, unit)) _dose = amountScale;
+    _doseText.text = amountText(_dose);
+  });
+
+  Future<void> _pickOtherUnit() async {
+    final unit = await showDialog<String>(
+      context: context,
+      barrierColor: const Color(0x804A2F1D),
+      builder: (_) => _UnitDialog(current: units.contains(_unit) ? null : _unit),
+    );
+    if (unit != null) _setUnit(unit);
+  }
 
   void _toggle(Slot slot) => setState(() {
     if (_slots.contains(slot)) {
@@ -96,6 +116,7 @@ class _MedFormState extends State<MedForm> {
     final name = _name.text.trim();
     if (name.isEmpty) return showToast(context, '약 이름을 적어 주세요');
     if (_slots.isEmpty) return showToast(context, '먹는 때를 하나 이상 골라 주세요');
+    if (!doseFits(_dose, _unit)) return showToast(context, '한 번에 먹는 양을 0보다 크게 적어 주세요');
     if (_saving) return;
     _saving = true;
     final store = StoreScope.of(context), med = widget.med;
@@ -127,7 +148,8 @@ class _MedFormState extends State<MedForm> {
   @override
   Widget build(BuildContext context) {
     final data = StoreScope.of(context).data, s = Sz.of(context);
-    final days = _slots.isEmpty ? null : _stockValue ~/ (_dose * _slots.length);
+    final days = _slots.isEmpty || _dose <= 0 ? null : _stockValue ~/ (_dose * _slots.length);
+    final otherUnit = !units.contains(_unit);
     Widget label(String text) => Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 8),
       child: Text(text, style: ts(s.body, weight: bold)),
@@ -174,10 +196,40 @@ class _MedFormState extends State<MedForm> {
                     ),
                     label('한 번에 먹는 양'),
                     _Options(
-                      leading: _Stepper(value: _dose, onChanged: (v) => setState(() => _dose = v)),
                       children: [
-                        for (final u in units)
-                          ChoiceBox(text: u, on: u == _unit, onTap: () => setState(() => _unit = u)),
+                        for (final u in units) ChoiceBox(text: u, on: u == _unit, onTap: () => _setUnit(u)),
+                        // 고른 뒤에는 그 단위가 이 자리에 보이고, 다시 누르면 바꿀 수 있다.
+                        ChoiceBox(
+                          text: otherUnit ? _unit : '기타',
+                          label: otherUnit ? '$_unit, 다른 단위 고르기' : '기타 단위 고르기',
+                          on: otherUnit,
+                          onTap: _pickOtherUnit,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        if (_unit == 'mL')
+                          SizedBox(
+                            width: 120,
+                            child: _Field(
+                              controller: _doseText,
+                              label: '한 번에 먹는 양',
+                              number: true,
+                              formatters: [_amountFormatter],
+                              onChanged: (t) => setState(() => _dose = parseAmount(t) ?? 0),
+                            ),
+                          )
+                        else
+                          _Stepper(value: _dose, step: doseStep(_unit), onChanged: (v) => setState(() => _dose = v)),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _dose > 0 ? '한 번에 ${doseLabel(_dose, _unit)}' : _unit,
+                            style: ts(s.big ? 17 : 13, color: C.sub),
+                          ),
+                        ),
                       ],
                     ),
                     Padding(
@@ -256,7 +308,7 @@ class _MedFormState extends State<MedForm> {
                             controller: _stock,
                             label: '지금 남은 양',
                             number: true,
-                            formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
+                            formatters: [_amountFormatter],
                             onChanged: (_) => setState(() {}),
                           ),
                         ),
@@ -302,11 +354,12 @@ class _Field extends StatelessWidget {
     required this.formatters,
     this.hint,
     this.number = false,
+    this.autofocus = false,
   });
   final TextEditingController controller;
   final String label;
   final String? hint;
-  final bool number;
+  final bool number, autofocus;
   final List<TextInputFormatter> formatters;
   final ValueChanged<String> onChanged;
 
@@ -323,7 +376,8 @@ class _Field extends StatelessWidget {
         controller: controller,
         onChanged: onChanged,
         inputFormatters: formatters,
-        keyboardType: number ? TextInputType.number : TextInputType.text,
+        autofocus: autofocus,
+        keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
         textInputAction: TextInputAction.done,
         // 긴 이름도 다 보이게 줄을 늘린다.
         minLines: 1,
@@ -344,10 +398,17 @@ class _Field extends StatelessWidget {
   }
 }
 
+/// 숫자와 소수 한 자리까지만 적게 한다.
+final _amountFormatter = TextInputFormatter.withFunction(
+  (old, next) => RegExp(r'^\d{0,4}(\.\d?)?$').hasMatch(next.text) ? next : old,
+);
+
+/// 양을 [step]씩 바꾼다(10배 한 정수). 가장 적은 양은 한 [step]이다.
 class _Stepper extends StatelessWidget {
-  const _Stepper({required this.value, required this.onChanged});
-  final int value;
+  const _Stepper({required this.value, required this.step, required this.onChanged});
+  final int value, step;
   final ValueChanged<int> onChanged;
+  static const _max = 99 * amountScale;
 
   @override
   Widget build(BuildContext context) {
@@ -364,13 +425,13 @@ class _Stepper extends StatelessWidget {
           Tap(
             label: '줄이기',
             min: 46,
-            onTap: () => onChanged(value > 1 ? value - 1 : 1),
+            onTap: () => onChanged(value - step < step ? step : value - step),
             child: const Icon(Icons.remove, size: 18, color: C.text),
           ),
           ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 24),
+            constraints: const BoxConstraints(minWidth: 30),
             child: Text(
-              '$value',
+              amountText(value),
               textAlign: TextAlign.center,
               style: ts(s.big ? 19 : 15, weight: bold),
             ),
@@ -378,7 +439,7 @@ class _Stepper extends StatelessWidget {
           Tap(
             label: '늘리기',
             min: 46,
-            onTap: () => onChanged(value < 99 ? value + 1 : 99),
+            onTap: () => onChanged(value + step > _max ? _max : value + step),
             child: const Icon(Icons.add, size: 18, color: C.text),
           ),
         ],
@@ -387,15 +448,92 @@ class _Stepper extends StatelessWidget {
   }
 }
 
+/// [기타]를 눌렀을 때: mL, 방울, 번, 장 또는 직접 입력. 고른 단위를 돌려준다.
+class _UnitDialog extends StatefulWidget {
+  const _UnitDialog({this.current});
+
+  /// 지금 고른 기타 단위. 목록에 없는 단위면 직접 입력 칸에 채워 둔다.
+  final String? current;
+
+  @override
+  State<_UnitDialog> createState() => _UnitDialogState();
+}
+
+class _UnitDialogState extends State<_UnitDialog> {
+  late final bool _startCustom = widget.current != null && !moreUnits.contains(widget.current);
+  late final _text = TextEditingController(text: _startCustom ? widget.current : '');
+  late bool _custom = _startCustom;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context), typed = _text.text.trim();
+    return Dialog(
+      backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.all(20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '단위 고르기',
+              textAlign: TextAlign.center,
+              style: ts(s.dialogTitle + 2, weight: bold),
+            ),
+            const SizedBox(height: 12),
+            _Options(
+              children: [
+                for (final u in moreUnits)
+                  ChoiceBox(text: u, on: u == widget.current && !_custom, onTap: () => Navigator.pop(context, u)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ChoiceBox(text: '직접 입력', on: _custom, onTap: () => setState(() => _custom = true)),
+            if (_custom) ...[
+              const SizedBox(height: 10),
+              _Field(
+                controller: _text,
+                label: '단위 직접 입력',
+                hint: '예: 스푼',
+                autofocus: true,
+                formatters: [LengthLimitingTextInputFormatter(customUnitMax)],
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 4),
+              Text('$customUnitMax자까지 적을 수 있어요', style: ts(s.big ? 15 : 12, color: C.sub)),
+              const SizedBox(height: 10),
+              WideButton(
+                '이 단위로 할게요',
+                dim: typed.isEmpty,
+                height: 48,
+                size: s.dialogButton + 1,
+                onTap: () => typed.isEmpty ? null : Navigator.pop(context, typed),
+              ),
+            ],
+            TextTap('닫기', size: s.dialogButton, color: C.chestnut, onTap: () => Navigator.pop(context)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 고르는 칸 묶음. 글씨가 크면 한 줄에 두 개씩 놓아 글이 잘리지 않게 한다.
 class _Options extends StatelessWidget {
-  const _Options({this.leading, required this.children});
-  final Widget? leading;
+  const _Options({required this.children});
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
-    final wide = Sz.stacked(context);
     Widget row(List<Widget> items) => IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -404,8 +542,8 @@ class _Options extends StatelessWidget {
         ],
       ),
     );
-    final perRow = !wide ? children.length : (leading == null && children.length == 4 ? 2 : children.length);
-    final rows = Column(
+    final perRow = Sz.stacked(context) && children.length == 4 ? 2 : children.length;
+    return Column(
       children: [
         for (var i = 0; i < children.length; i += perRow) ...[
           if (i > 0) const SizedBox(height: 8),
@@ -413,27 +551,13 @@ class _Options extends StatelessWidget {
         ],
       ],
     );
-    if (leading == null) return rows;
-    if (wide) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [leading!, const SizedBox(height: 8), rows],
-      );
-    }
-    return Row(
-      children: [
-        leading!,
-        const SizedBox(width: 8),
-        Expanded(child: rows),
-      ],
-    );
   }
 }
 
 class ChoiceBox extends StatelessWidget {
-  const ChoiceBox({super.key, required this.text, this.sub, required this.on, required this.onTap});
+  const ChoiceBox({super.key, required this.text, this.sub, this.label, required this.on, required this.onTap});
   final String text;
-  final String? sub;
+  final String? sub, label;
   final bool on;
   final VoidCallback onTap;
 
@@ -443,6 +567,7 @@ class ChoiceBox extends StatelessWidget {
     final color = on ? C.chestnut : C.text;
     return Tap(
       min: 0,
+      label: label,
       selected: on,
       onTap: onTap,
       child: Container(

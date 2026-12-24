@@ -9,19 +9,20 @@ DateTime at(String day, String time) => DateTime.parse('$day $time:00');
 Future<Repo> memoryRepo() =>
     Repo.open(path: inMemoryDatabasePath, factory: databaseFactoryFfiNoIsolate, background: true);
 
-Med med(int id, List<Slot> slots, {String from = '2026-12-01', String? ended, int stock = 30, int dose = 1}) => Med(
+/// [stock]과 [dose]는 정 단위로 적는다(저장은 10배 한 정수).
+Med med(int id, List<Slot> slots, {String from = '2026-12-01', String? ended, num stock = 30, num dose = 1}) => Med(
   id: id,
   name: '약$id',
-  dose: dose,
+  dose: (dose * 10).round(),
   unit: '정',
   meal: '식후',
-  stock: stock,
+  stock: (stock * 10).round(),
   schedules: [Schedule(from, slots)],
   endedOn: ended,
 );
 
-const tookIt = DoseLog(taken: true, time: '09:12', dose: 1, unit: '정', used: 1);
-const skippedIt = DoseLog(taken: false, time: '09:12', dose: 1, unit: '정');
+const tookIt = DoseLog(taken: true, time: '09:12', dose: 10, unit: '정', used: 10);
+const skippedIt = DoseLog(taken: false, time: '09:12', dose: 10, unit: '정');
 
 /// 하루 7번: 약 7개를 아침에 하나씩.
 AppData sevenADay(Map<String, int> takenByDay, {int skipped = 0}) => AppData(

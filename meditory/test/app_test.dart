@@ -40,7 +40,7 @@ void main() {
     await store.setBig(big);
     if (onboarded) await store.finishOnboarding();
     for (final n in names) {
-      await store.saveMed(null, name: n, dose: 1, unit: '정', meal: '식후', stock: 30, slots: [Slot.morning]);
+      await store.saveMed(null, name: n, dose: 10, unit: '정', meal: '식후', stock: 300, slots: [Slot.morning]);
     }
     await tester.pumpWidget(MeditoryApp(store: store));
     await tester.pumpAndSettle();
@@ -245,6 +245,79 @@ void main() {
     expect(find.text('알림이 늦을 수 있어요'), findsNothing);
     expect(find.text('제시간에 울리게 하기'), findsNothing);
   });
+
+  for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+    testWidgets('약 추가: 반 알, 기타 단위, mL, 직접 입력 (크게 보기 $big, 폭 $width)', (tester) async {
+      final store = await start(tester, names: [], big: big, width: width);
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('+ 첫 약 담기'));
+      await tester.enterText(find.byType(TextField).first, '감기약');
+      await tap(find.text('아침'));
+
+      // 정은 반 알씩, 가장 적게는 반 알.
+      expect(find.text('한 번에 1정'), findsOneWidget);
+      await tap(find.bySemanticsLabel('줄이기'));
+      await tap(find.bySemanticsLabel('줄이기'));
+      expect(find.text('한 번에 반 알'), findsOneWidget);
+      await tap(find.bySemanticsLabel('늘리기'));
+      await tap(find.bySemanticsLabel('늘리기'));
+      expect(find.text('한 번에 1알 반'), findsOneWidget);
+      // 캡슐은 반 개가 없으니 1로 맞춘다.
+      await tap(find.text('캡슐'));
+      expect(find.text('한 번에 1캡슐'), findsOneWidget);
+
+      // 기타 → mL: 숫자를 직접 적는다.
+      await tap(find.text('기타'));
+      expect(find.text('단위 고르기'), findsOneWidget);
+      await tap(find.text('방울'));
+      expect(find.text('한 번에 1방울'), findsOneWidget);
+      expect(find.text('기타'), findsNothing); // 그 자리에 고른 단위가 보인다
+      await tap(find.text('방울'));
+      await tap(find.text('mL'));
+      final amount = find.byType(TextField).at(1); // 이름, 먹는 양, 남은 양 순서
+      await tester.enterText(amount, '7.5');
+      await tester.pump();
+      expect(find.text('한 번에 7.5mL'), findsOneWidget);
+      await tester.enterText(amount, '0');
+      await tester.pump();
+      await tester.tap(find.text('저장하기'));
+      await tester.pump();
+      expect(find.text('한 번에 먹는 양을 0보다 크게 적어 주세요'), findsOneWidget);
+      expect(store.data.meds, isEmpty);
+      await tester.enterText(amount, '7.5');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(store.data.meds.single.doseText, '7.5mL');
+      expect(find.textContaining('7.5mL'), findsWidgets);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      // 고쳐서 직접 입력: 비어 있으면 안 되고, 앞뒤 공백은 뺀다. 7.5는 안 되는 단위라 1로 맞춘다.
+      await tap(find.text('내 약'));
+      await tap(find.text('감기약'));
+      await tap(find.text('mL'));
+      await tap(find.text('직접 입력'));
+      await tester.tap(find.text('이 단위로 할게요'));
+      await tester.pumpAndSettle();
+      expect(find.text('단위 고르기'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, '  스푼 ');
+      await tester.pump();
+      await tester.tap(find.text('이 단위로 할게요'));
+      await tester.pumpAndSettle();
+      expect(find.text('한 번에 1스푼'), findsOneWidget);
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect((store.data.activeMeds.single.unit, store.data.activeMeds.single.dose), ('스푼', 10));
+    });
+  }
 
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {

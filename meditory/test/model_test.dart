@@ -65,10 +65,10 @@ void main() {
     const m = Med(
       id: 1,
       name: '약',
-      dose: 1,
+      dose: 10,
       unit: '정',
       meal: '식후',
-      stock: 30,
+      stock: 300,
       endedOn: '2026-12-15',
       schedules: [
         Schedule('2026-12-05', [Slot.morning]),
@@ -85,6 +85,44 @@ void main() {
     final m = med(1, [Slot.morning, Slot.evening], stock: 11);
     expect((m.daysLeft, m.low), (5, true));
     expect(med(1, [Slot.morning, Slot.evening], stock: 12).low, isFalse);
+  });
+
+  group('양과 단위', () {
+    test('반 알은 말로, 나머지는 숫자로 보여 준다', () {
+      expect(
+        [doseLabel(5, '정'), doseLabel(10, '정'), doseLabel(15, '정'), doseLabel(25, '정')],
+        ['반 알', '1정', '1알 반', '2알 반'],
+      );
+      expect([doseLabel(75, 'mL'), doseLabel(10, '캡슐'), doseLabel(20, '방울')], ['7.5mL', '1캡슐', '2방울']);
+      expect(med(1, [Slot.morning], stock: 14.5).stockText, '14.5정');
+      expect(med(1, [Slot.morning], stock: 14).stockText, '14정');
+    });
+
+    test('적은 숫자는 소수 한 자리까지만 받는다', () {
+      expect([parseAmount('7.5'), parseAmount('30'), parseAmount(' 0.5 '), parseAmount('7.')], [75, 300, 5, 70]);
+      expect([parseAmount(''), parseAmount('7.55'), parseAmount('-1'), parseAmount('반')], everyElement(isNull));
+    });
+
+    test('단위마다 고를 수 있는 양: 정은 반 알씩, mL는 0.1씩, 나머지는 하나씩', () {
+      expect([doseFits(5, '정'), doseFits(15, '정'), doseFits(75, 'mL'), doseFits(10, '캡슐')], everyElement(isTrue));
+      expect([
+        doseFits(0, '정'),
+        doseFits(7, '정'),
+        doseFits(5, '캡슐'),
+        doseFits(0, 'mL'),
+        doseFits(15, '스푼'),
+      ], everyElement(isFalse));
+    });
+
+    test('며칠치와 곧 떨어져요는 소수에서도 맞다', () {
+      // 반 알씩 하루 두 번 = 하루 1정.
+      final half = med(1, [Slot.morning, Slot.evening], stock: 5.5, dose: 0.5);
+      expect((half.daysLeft, half.low), (5, true));
+      expect(med(1, [Slot.morning, Slot.evening], stock: 6, dose: 0.5).low, isFalse);
+      // 남은 양이 한 번 먹는 양보다 적으면 0일치.
+      expect(med(1, [Slot.morning], stock: 0.5, dose: 1.5).daysLeft, 0);
+      expect(med(1, [Slot.morning], stock: 30, dose: 7.5).daysLeft, 4);
+    });
   });
 
   group('알림 계획', () {

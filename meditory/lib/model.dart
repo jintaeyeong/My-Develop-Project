@@ -18,6 +18,35 @@ enum Slot {
 enum MedKind { daily, asNeeded }
 
 const units = ['정', '캡슐', '포', '병'];
+
+/// [기타]를 누르면 나오는 단위. 이 밖의 단위는 직접 적는다(1~6자).
+const moreUnits = ['mL', '방울', '번', '장'];
+const customUnitMax = 6;
+
+/// 양(한 번 먹는 양, 남은 양, 기록)은 모두 10배 한 정수로 다룬다: 0.5정 = 5, 7.5mL = 75.
+/// 소수로 계산하지 않으니 반 알을 여러 번 먹고 지워도 남은 양이 정확히 돌아온다.
+const amountScale = 10;
+
+String amountText(int amount) => amount % 10 == 0 ? '${amount ~/ 10}' : '${amount ~/ 10}.${amount % 10}';
+
+/// "7.5" → 75. 소수 한 자리까지만 받는다. 숫자가 아니면 null.
+int? parseAmount(String text) {
+  final m = RegExp(r'^(\d{1,4})(?:\.(\d)?)?$').firstMatch(text.trim());
+  return m == null ? null : int.parse(m[1]!) * 10 + int.parse(m[2] ?? '0');
+}
+
+/// 한 번 먹는 양을 읽기 쉽게: 반 알, 1알 반, 1정, 7.5mL.
+String doseLabel(int amount, String unit) =>
+    unit == '정' && amount % 10 == 5 ? (amount == 5 ? '반 알' : '${amount ~/ 10}알 반') : '${amountText(amount)}$unit';
+
+/// 그 단위에서 양을 바꾸는 폭. 정은 반 알씩, mL는 0.1씩, 나머지는 하나씩.
+int doseStep(String unit) => switch (unit) {
+  '정' => 5,
+  'mL' => 1,
+  _ => 10,
+};
+
+bool doseFits(int amount, String unit) => amount > 0 && amount % doseStep(unit) == 0;
 const meals = ['식전', '식후', '상관없음'];
 const weekdays = ['월', '화', '수', '목', '금', '토', '일'];
 
@@ -82,6 +111,8 @@ class Med {
   final int id;
   final MedKind kind;
   final String name, unit, meal;
+
+  /// 10배 한 정수([amountScale]).
   final int dose, stock;
 
   /// 날짜 오름차순.
@@ -104,7 +135,8 @@ class Med {
   }
 
   String get perDayText => '하루 ${slots.length}번';
-  String get doseText => '$dose$unit';
+  String get doseText => doseLabel(dose, unit);
+  String get stockText => '${amountText(stock)}$unit';
   int get daysLeft => slots.isEmpty ? 0 : stock ~/ (dose * slots.length);
   bool get low => daysLeft <= 5;
 }
