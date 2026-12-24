@@ -285,6 +285,44 @@ class Store extends ChangeNotifier {
     await refresh();
   }
 
+  /// 저장한 약의 종류를 비상약으로, 또는 비상약을 평소 먹는 약·영양제로 바꾼다.
+  /// 앞의 약은 오늘부터 지난 약에 남고(기록은 그대로), 같은 내용의 새 약이 그 종류로 생긴다.
+  /// 되돌리면 종류, 남은 양, 알림이 모두 바꾸기 전으로 돌아간다.
+  Future<Undo> convertMed(
+    Med old, {
+    required MedKind kind,
+    required String name,
+    required int dose,
+    required String unit,
+    required String meal,
+    required int stock,
+    List<Slot> slots = const [],
+    List<int> days = everyDay,
+    String? start,
+    int gap = 0,
+  }) async {
+    final rescue = kind == MedKind.asNeeded;
+    // 지난 날부터 시작하게 하면 기록 없는 날이 놓침으로 생기므로, 빨라도 오늘부터다.
+    final from = start == null || start.compareTo(today) < 0 ? today : start;
+    final newId = await _repo.convertMed(
+      oldId: old.id,
+      day: today,
+      kind: kind,
+      name: name,
+      dose: dose,
+      unit: unit,
+      meal: rescue ? '' : meal,
+      stock: stock,
+      gap: rescue ? gap : 0,
+      schedules: rescue ? const [] : [Schedule(from, slots, days: days)],
+    );
+    await refresh();
+    return () async {
+      await _repo.undoConvert(oldId: old.id, oldStock: old.stock, newId: newId);
+      await refresh();
+    };
+  }
+
   /// 완전히 지우기: 약과 먹은 기록을 모두 지운다. 되돌릴 수 없다.
   Future<void> purgeMed(Med m) async {
     await _repo.purgeMed(m.id);

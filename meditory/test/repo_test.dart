@@ -560,6 +560,53 @@ void main() {
     });
   });
 
+  test('종류 바꾸기는 한 번에 저장된다: 앱을 다시 열어도 그대로이고, 되돌리면 전부 전으로', () async {
+    final repo = await memoryRepo();
+    final s = await Store.open(repo, FakeAlarms(), clock: () => at(today, '09:12'));
+    await s.saveMed(null, name: '진통제', dose: 5, unit: '정', meal: '식후', stock: 105, slots: [Slot.morning]);
+    final old = s.data.meds.single;
+    final undo = await s.convertMed(
+      old,
+      kind: MedKind.asNeeded,
+      name: '진통제',
+      dose: 5,
+      unit: '정',
+      meal: '식후',
+      stock: 105,
+      gap: 6,
+    );
+    final again = await Store.open(repo, FakeAlarms(), clock: () => at(today, '09:12'));
+    final rescue = again.data.rescueMeds.single;
+    expect((rescue.doseText, rescue.stockText, rescue.gap, rescue.meal), ('반 알', '10.5정', 6, ''));
+    expect((again.data.pastMeds.single.id, again.data.pastMeds.single.stock, again.data.meds.length), (old.id, 0, 2));
+    // 새 비상약을 먹은 뒤 되돌려도, 앞의 약은 바꾸기 전 남은 양으로 돌아온다.
+    await s.takeRescue(s.data.rescueMeds.single, null);
+    await undo();
+    expect(
+      (s.data.meds.single.id, s.data.meds.single.stock, s.data.meds.single.active, s.data.rescues.length),
+      (old.id, 105, true, 0),
+    );
+
+    // 비상약 → 약: 시작하는 날은 빨라도 오늘이다.
+    await s.saveRescueMed(null, name: '소화제', dose: 10, unit: '정', stock: 50, gap: 0);
+    await s.convertMed(
+      s.data.rescueMeds.single,
+      kind: MedKind.daily,
+      name: '소화제',
+      dose: 10,
+      unit: '정',
+      meal: '식전',
+      stock: 50,
+      slots: [Slot.lunch],
+      start: '2026-12-01',
+    );
+    final pill = s.data.dailyMeds.last;
+    expect(
+      (pill.name, pill.startDay, pill.meal, pill.gap, s.data.mark('2026-12-10', today)),
+      ('소화제', today, '식전', 0, DayMark.none),
+    );
+  });
+
   group('약 채우기', () {
     test('0개에서 채우면 같은 약을 그대로 이어서 쓴다. 지난 기록과 먹는 때는 그대로', () async {
       var now = at(today, '09:12');

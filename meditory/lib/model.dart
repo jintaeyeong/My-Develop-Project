@@ -17,7 +17,17 @@ enum Slot {
 /// [daily]는 평소 먹는 약, [asNeeded]는 아플 때만 먹는 비상약, [supplement]는 영양제.
 /// 영양제는 평소 먹는 약과 똑같이 동작하고(먹는 때, 알림, 발자국, 도토리) 보이는 묶음과 표시만 다르다.
 /// 비상약은 먹는 때와 알림이 없고 복용률, 발자국, 도토리에 세지 않는다.
-enum MedKind { daily, asNeeded, supplement }
+enum MedKind {
+  daily('평소 먹는 약'),
+  asNeeded('비상약'),
+  supplement('영양제');
+
+  const MedKind(this.label);
+  final String label;
+
+  /// "비상약으로", "영양제로".
+  String get into => this == MedKind.supplement ? '$label로' : '$label으로';
+}
 
 /// 비상약을 다시 먹기까지의 간격(시간). 0은 없음. 사용자가 고르고, 앱은 알려 주기만 한다.
 const gapChoices = [0, 4, 6, 8, 24];

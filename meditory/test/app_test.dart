@@ -491,7 +491,7 @@ void main() {
         await typeStock(tester);
         await tester.tap(find.text('저장하기'));
         await tester.pumpAndSettle();
-        expect(find.text('두통약\n저장했어요'), findsOneWidget);
+        expect(find.text('두통약\n약통의 비상약에 넣었어요'), findsOneWidget); // 열 때와 다른 종류로 담았다
         await done(tester);
 
         final m = store.data.rescueMeds.single;
@@ -513,7 +513,6 @@ void main() {
         expect(find.text('곧 떨어져요'), findsNothing);
         await tap(tester, find.text('두통약'));
         expect(find.text('비상약 수정'), findsOneWidget);
-        expect(find.text('평소 먹는 약'), findsNothing);
         expect(find.text('먹는 때'), findsNothing);
       });
 
@@ -1837,7 +1836,7 @@ void main() {
         await pressSave(tester);
         // 약은 바로 저장됐고, 이어서 담을지 고른다. 제시간 안내는 아직 나오지 않는다.
         expect(store.data.meds.single.name, '첫째 약');
-        expect(find.text('첫째 약\n저장했어요'), findsOneWidget);
+        expect(find.text(rescue ? '첫째 약\n약통의 비상약에 넣었어요' : '첫째 약\n저장했어요'), findsOneWidget);
         expect(find.text('나중에 할게요'), findsNothing);
         await tester.tap(find.text('하나 더 추가'));
         await tester.pumpAndSettle();
@@ -1863,7 +1862,7 @@ void main() {
         await tester.enterText(find.byType(TextField).first, '둘째 약');
         await typeStock(tester, '5');
         await pressSave(tester);
-        expect(find.text('둘째 약\n저장했어요'), findsOneWidget);
+        expect(find.text(rescue ? '둘째 약\n약통의 비상약에 넣었어요' : '둘째 약\n저장했어요'), findsOneWidget);
         await done(tester);
         expect(store.data.meds.map((m) => (m.name, m.rescue, m.stock)), [('첫째 약', rescue, 120), ('둘째 약', rescue, 50)]);
         if (!rescue) {
@@ -2343,10 +2342,10 @@ void main() {
         await done(tester);
         expect(store.data.supplements.map((m) => m.name), ['비타민D', '유산균']);
 
-        // 약 수정: 평소 먹는 약과 영양제는 서로 바꿀 수 있다. 비상약으로는 못 바꾼다.
+        // 약 수정: 평소 먹는 약과 영양제는 확인 없이 서로 바꾼다.
         await tap(tester, find.text('혈압약'));
         expect(find.text('약 수정'), findsOneWidget);
-        expect((find.text('평소 먹는 약').evaluate().length, find.text('비상약').evaluate().length), (1, 0));
+        expect((find.text('평소 먹는 약').evaluate().length, find.text('비상약').evaluate().length), (1, 1));
         await tap(tester, find.text('영양제'));
         expect(find.text('영양제 수정'), findsOneWidget);
         await tester.tap(find.text('저장하기'));
@@ -2539,6 +2538,155 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('메디토리가 잠겨 있어요'), findsOneWidget);
       expect((find.text('다시 먹기').evaluate().length, find.text('비타민D').evaluate().length), (0, 0));
+    });
+  });
+
+  group('저장한 약의 종류 바꾸기', () {
+    Future<void> tap(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('약 → 비상약: 확인하고 바꾼다. 기록은 남고 알림은 멈추며, 되돌릴 수 있다', (tester) async {
+      final store = await start(tester, names: []);
+      await store.saveMed(
+        null,
+        name: '진통제',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 100,
+        slots: [Slot.morning, Slot.evening],
+        start: '2026-12-20',
+      );
+      await store.take(today, store.data.doses(today).first);
+      await tester.pumpAndSettle();
+      final oldId = store.data.meds.single.id;
+      final now = store.now();
+      expect(planAlarms(store.data, now), isNotEmpty);
+
+      await tap(tester, find.text('약통'));
+      await tap(tester, find.text('진통제'));
+      // 수정 화면에도 세 종류가 보인다. 바꾸려다 저장하지 않고 나가면 아무것도 안 바뀐다.
+      await tap(tester, find.text('비상약'));
+      expect(find.textContaining('다시 먹기까지 간격', findRichText: true), findsOneWidget);
+      expect(find.text('진통제'), findsOneWidget); // 적은 값은 그대로
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('나가기'));
+      await tester.pumpAndSettle();
+      expect((store.data.meds.single.kind, store.data.pastMeds.length), (MedKind.daily, 0));
+
+      await tap(tester, find.text('진통제'));
+      await tap(tester, find.text('비상약'));
+      await tap(tester, find.text('4시간'));
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(find.text('오늘부터 비상약으로 바꿀까요?'), findsOneWidget);
+      expect(find.textContaining('지금까지의 기록은 그대로 남아요'), findsOneWidget);
+      await tester.tap(find.text('그대로 두기'));
+      await tester.pumpAndSettle();
+      expect(store.data.rescueMeds, isEmpty);
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('비상약으로 바꾸기'));
+      await tester.pumpAndSettle();
+      expect(find.text('진통제 비상약으로 바꿨어요'), findsOneWidget);
+
+      // 새 비상약: 이름, 양, 단위, 남은 양을 옮겼다. 앞의 약은 지난 약에 남고 남은 양을 두 번 세지 않는다.
+      final rescue = store.data.rescueMeds.single, past = store.data.pastMeds.single;
+      expect((rescue.name, rescue.dose, rescue.unit, rescue.stock, rescue.gap), ('진통제', 10, '정', 90, 4));
+      expect((past.id, past.name, past.stock, past.endedOn), (oldId, '진통제', 0, today));
+      expect(store.data.activeMeds, isEmpty);
+      // 정해진 시간 알림은 멈춘다.
+      expect(planAlarms(store.data, now), isEmpty);
+      // 바꾼 날: 먹은 아침 기록은 남고, 안 먹은 저녁은 놓침이나 발자국으로 세지 않는다 → 도토리.
+      expect(store.data.doses(today).map((d) => (d.slot, d.taken)), [(Slot.morning, true)]);
+      expect((store.data.allTaken(today), store.data.mark(today, today)), (true, DayMark.full));
+      // 지난 날의 기록(놓친 날)은 달력에 그대로다.
+      expect(store.data.doses('2026-12-21'), hasLength(2));
+      expect(find.text('지난 약 1개'), findsOneWidget);
+      expect(find.text('1정 · 4시간 간격'), findsOneWidget);
+
+      // 되돌리기: 종류, 남은 양, 알림이 모두 바꾸기 전으로.
+      await tester.tap(find.text('되돌리기'));
+      await tester.pumpAndSettle();
+      final back = store.data.meds.single;
+      expect(
+        (back.id, back.kind, back.stock, back.active, store.data.pastMeds.length),
+        (oldId, MedKind.daily, 90, true, 0),
+      );
+      expect(store.data.doses(today), hasLength(2));
+      expect(planAlarms(store.data, now), isNotEmpty);
+    });
+
+    testWidgets('비상약 → 영양제: 먹는 때를 새로 골라야 하고, 비상약으로 먹은 기록은 남는다. 완전히 지워도 새 약은 그대로', (tester) async {
+      final store = await start(tester, names: []);
+      await store.saveRescueMed(null, name: '마그네슘', dose: 10, unit: '정', stock: 80, gap: 4);
+      await store.takeRescue(store.data.rescueMeds.single, '기타');
+      await tester.pumpAndSettle();
+      final now = store.now();
+      expect(planAlarms(store.data, now), isEmpty);
+
+      await tap(tester, find.text('약통'));
+      await tap(tester, find.text('마그네슘'));
+      await tap(tester, find.text('영양제'));
+      expect(find.text('영양제 수정'), findsOneWidget);
+      // 먹는 때를 고르기 전에는 저장되지 않는다.
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(find.text('먹는 때를 하나 이상 골라 주세요'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('저녁'));
+      expect(find.text('매일 · 오늘부터 · 식후'), findsOneWidget); // 요일, 시작하는 날, 식사는 기본값
+      expect(find.text('하루 1정씩 ·'), findsOneWidget);
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(find.text('오늘부터 영양제로 바꿀까요?'), findsOneWidget);
+      await tester.tap(find.text('영양제로 바꾸기'));
+      await tester.pumpAndSettle();
+      expect(find.text('마그네슘 영양제로 바꿨어요'), findsOneWidget);
+
+      final m = store.data.supplements.single, past = store.data.pastMeds.single;
+      expect((m.name, m.stock, m.startDay, m.meal, m.kind), ('마그네슘', 70, today, '식후', MedKind.supplement));
+      expect(m.slots, [Slot.evening]);
+      expect((past.rescue, past.stock, store.data.rescueMeds.length), (true, 0, 0));
+      // 비상약으로 먹은 기록과 이유는 그대로 남는다.
+      expect((store.data.rescues.single.name, store.data.rescues.single.reason), ('마그네슘', '기타'));
+      expect(store.data.pastUse(past).reasons, ['기타']);
+      // 새 알림이 잡히고, 오늘 저녁부터 먹을 약에 나온다.
+      expect(planAlarms(store.data, now).map((a) => a.slot).toSet(), {Slot.evening});
+      expect(store.data.doses(today).single.med.id, m.id);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // 새 약을 먹고, 지난 약을 완전히 지워도 새 약과 그 기록은 그대로다.
+      await store.take(today, store.data.doses(today).single);
+      await store.purgeMed(past);
+      await tester.pumpAndSettle();
+      expect((store.data.meds.single.id, store.data.rescues.length, store.data.pastMeds.length), (m.id, 0, 0));
+      expect((store.data.doses(today).single.taken, store.data.meds.single.stock), (true, 60));
+    });
+
+    testWidgets('비상약 시트에서 연 화면은 비상약이 골라져 있고, 종류를 바꿔 담으면 어디에 넣었는지 알려 준다', (tester) async {
+      final store = await start(tester, names: ['비타민D']);
+      await tester.tap(find.bySemanticsLabel('비상약 먹은 것 기록하기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('+ 비상약 추가하기'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('다시 먹기까지 간격', findRichText: true), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, '유산균');
+      await tap(tester, find.text('영양제'));
+      await tap(tester, find.text('아침'));
+      await typeStock(tester);
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(find.text('유산균\n약통의 영양제에 넣었어요'), findsOneWidget);
+      await done(tester);
+      expect(store.data.supplements.single.name, '유산균');
     });
   });
 

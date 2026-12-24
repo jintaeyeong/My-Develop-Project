@@ -94,12 +94,19 @@ class _MedFormState extends State<MedForm> {
 
   /// mL처럼 양을 직접 적는 단위에서 쓴다.
   late final _doseText = TextEditingController(text: amountText(_dose));
-  late String _meal = widget.med?.meal ?? '식후';
+  // 비상약에는 식사가 없다. 약이나 영양제로 바꿀 때는 기본값에서 시작한다.
+  late String _meal = (widget.med?.meal.isNotEmpty ?? false) ? widget.med!.meal : '식후';
 
   /// 비상약인지. 저장한 뒤에는 바꿀 수 없다.
   /// 종류를 바꿔도 적은 것은 모두 그대로 둔다. 저장할 때 지금 고른 종류에 해당하는 값만 쓴다.
   late MedKind _kind = widget.med?.kind ?? widget.kind;
   bool get _rescue => _kind == MedKind.asNeeded;
+
+  /// 저장한 약을 비상약으로, 또는 비상약을 약·영양제로 바꾸는 중. 앞의 약은 지난 약에 남기고 새로 만든다.
+  bool get _converting => !widget.revive && widget.med != null && widget.med!.rescue != _rescue;
+
+  /// 먹는 때의 이력을 이어 갈 약. 종류를 바꾸는 중이면 새 약처럼 다룬다.
+  Med? get _base => _converting ? null : widget.med;
   late int _gap = widget.med?.gap ?? 0;
   late Set<Slot> _slots = {...?widget.med?.slots};
   late Set<int> _days = {...widget.med?.days ?? everyDay};
@@ -193,7 +200,8 @@ class _MedFormState extends State<MedForm> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '$name\n저장했어요',
+                // 열 때와 다른 종류로 담았으면 어디에 넣었는지 알려 준다.
+                _kind == widget.kind ? '$name\n저장했어요' : '$name\n약통의 ${_kind.label}에 넣었어요',
                 textAlign: TextAlign.center,
                 style: ts(s.big ? 22 : 19, weight: bold),
               ),
@@ -369,10 +377,39 @@ class _MedFormState extends State<MedForm> {
       if (nav.mounted) nav.pop(true);
       return;
     }
+    if (_converting) {
+      final yes = await askBefore(
+        context,
+        title: '오늘부터 ${_kind.into} 바꿀까요?',
+        name: name,
+        message: '지금까지의 기록은 그대로 남아요.\n바꾸기 전 약은 "지난 약"에 남아요.',
+        yes: '${_kind.into} 바꾸기',
+      );
+      if (!yes || !mounted || _saving) return;
+      _saving = true;
+      final toast = toaster(context), nav = Navigator.of(context);
+      final undo = await store.convertMed(
+        med!,
+        kind: _kind,
+        name: name,
+        dose: _dose,
+        unit: _unit,
+        meal: _meal,
+        stock: stock,
+        slots: _slotList,
+        days: _dayList,
+        start: _start,
+        gap: _gap,
+      );
+      toast('$name ${_kind.into} 바꿨어요', undo);
+      if (nav.mounted) nav.pop();
+      return;
+    }
     var fill = false;
     if (!_rescue) {
       // 시작하는 날이 지난 날이라 기록 없는 날이 새로 생기면, 먹은 걸로 채울지 먼저 묻는다.
       final past = store.newPastDoses(med, store.plannedSchedules(med, _slotList, _dayList, _start));
+      // (종류를 바꾸는 저장은 위에서 끝났다.)
       if (past.isNotEmpty) {
         final answer = await _askFill(past, store.today);
         if (answer == null || !mounted) return;
@@ -429,7 +466,7 @@ class _MedFormState extends State<MedForm> {
   Widget build(BuildContext context) {
     final data = StoreScope.of(context).data, s = Sz.of(context);
     final today = StoreScope.of(context).today, old = widget.med;
-    final start = widget.revive ? today : (_start ?? old?.startDay ?? today);
+    final start = widget.revive ? today : (_start ?? _base?.startDay ?? today);
     // 지금 적은 대로면 언제까지 먹을 수 있는지 바로 보여 준다.
     final stock = _stockValue;
     // 남은 양이 [amount]일 때 언제까지 먹을 수 있는지. 내 약 카드와 같은 날짜가 나오게,
@@ -445,9 +482,9 @@ class _MedFormState extends State<MedForm> {
         stock: amount,
         schedules: widget.revive
             ? StoreScope.of(context).revivedSchedules(old!, _slotList, _dayList)
-            : StoreScope.of(context).plannedSchedules(old, _slotList, _dayList, _start),
+            : StoreScope.of(context).plannedSchedules(_base, _slotList, _dayList, _start),
       );
-      final settled = old == null ? const <Slot>{} : data.settledSlots(old.id, today);
+      final settled = _base == null ? const <Slot>{} : data.settledSlots(_base!.id, today);
       return planned.supply(today, leftToday: [...planned.slotsOn(today).where((x) => !settled.contains(x))]);
     }
 
@@ -539,13 +576,13 @@ class _MedFormState extends State<MedForm> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // 새 약은 세 종류 가운데 고른다. 고칠 때는 평소 먹는 약과 영양제만 서로 바꿀 수 있다.
-                        if (widget.med == null || !_rescue)
+                        // 저장한 약도 종류를 바꿀 수 있다. 비상약과 오갈 때는 저장할 때 확인한다.
+                        if (!widget.revive || !widget.med!.rescue)
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
                             child: _KindToggle(
                               kind: _kind,
-                              kinds: [MedKind.daily, MedKind.supplement, if (widget.med == null) MedKind.asNeeded],
+                              kinds: [MedKind.daily, MedKind.supplement, if (!widget.revive) MedKind.asNeeded],
                               onChanged: (v) => setState(() => _kind = v),
                             ),
                           ),

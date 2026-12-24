@@ -299,6 +299,52 @@ CREATE TABLE rescue_logs(
     }
   }
 
+  /// 종류 바꾸기(비상약 ↔ 평소 먹는 약·영양제): 앞의 약 [oldId]는 [day]부터 지난 약으로 옮기고
+  /// 같은 내용으로 새 종류의 약을 만든다. 남은 양은 새 약으로 옮긴다(두 곳에서 세지 않는다).
+  /// 한 번에 다 되거나 전혀 안 된다. 새 약의 id를 돌려준다.
+  Future<int> convertMed({
+    required int oldId,
+    required String day,
+    required MedKind kind,
+    required String name,
+    required int dose,
+    required String unit,
+    required String meal,
+    required int stock,
+    required int gap,
+    required List<Schedule> schedules,
+  }) => _db.transaction((t) async {
+    await t.update('meds', {'ended_on': day, 'stock': 0}, where: 'id = ?', whereArgs: [oldId]);
+    final id = await t.insert('meds', {
+      'kind': kind.name,
+      'name': name,
+      'dose': dose,
+      'unit': unit,
+      'meal': meal,
+      'stock': stock,
+      'gap': gap,
+    });
+    for (final s in schedules) {
+      await t.insert('schedules', {
+        'med_id': id,
+        'from_day': s.from,
+        'slots': _joinSlots(s.slots),
+        'days': _joinDays(s.days),
+      });
+    }
+    return id;
+  });
+
+  /// 종류 바꾸기를 되돌린다: 새로 만든 약을 지우고 앞의 약을 남은 양과 함께 약통으로 되돌린다.
+  Future<void> undoConvert({required int oldId, required int oldStock, required int newId}) =>
+      _db.transaction((t) async {
+        await t.delete('dose_logs', where: 'med_id = ?', whereArgs: [newId]);
+        await t.delete('rescue_logs', where: 'med_id = ?', whereArgs: [newId]);
+        await t.delete('schedules', where: 'med_id = ?', whereArgs: [newId]);
+        await t.delete('meds', where: 'id = ?', whereArgs: [newId]);
+        await t.update('meds', {'ended_on': null, 'stock': oldStock}, where: 'id = ?', whereArgs: [oldId]);
+      });
+
   /// 완전히 지우기: 약과 그 일정, 복용 기록, 비상약 기록을 모두 지운다. 되돌릴 수 없다.
   Future<void> purgeMed(int id) => _db.transaction((t) async {
     await t.delete('dose_logs', where: 'med_id = ?', whereArgs: [id]);
