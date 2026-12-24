@@ -190,41 +190,65 @@ class Med {
   String get stockText => '${amountText(stock)}$unit';
 
   /// 남은 양으로 언제까지 먹을 수 있는지. 먹는 요일과 시작하는 날을 따라 하루씩 세어 본다.
-  /// [leftToday]는 오늘 아직 안 먹은 횟수(모르면 오늘 먹을 횟수 전부).
-  Supply supply(String today, {int? leftToday}) {
+  /// 시작하는 날이 앞날이면 그날부터, 지난 날이면 오늘부터 센다.
+  /// [leftToday]는 오늘 아직 안 먹은 때(모르면 오늘 먹을 때 전부).
+  Supply supply(String today, {List<Slot>? leftToday}) {
     if (dose <= 0 || slots.isEmpty || days.isEmpty) return const Supply(null, 0);
     var left = stock ~/ dose; // 먹을 수 있는 횟수
+    var doseDays = 0;
     String? last;
+    Slot? lastSlot;
     for (var i = 0; i < Supply.maxDays && left > 0; i++) {
       final day = addDays(today, i);
-      final need = i == 0 && leftToday != null ? leftToday : slotsOn(day).length;
-      if (need == 0) continue;
-      left -= need;
+      final need = [...i == 0 && leftToday != null ? leftToday : slotsOn(day)]..sort((a, b) => a.index - b.index);
+      if (need.isEmpty) continue;
       last = day;
+      if (left < need.length) {
+        // 이날 것을 다 채우지 못한다. 어느 때까지 되는지 적는다.
+        lastSlot = need[left - 1];
+        left = 0;
+      } else {
+        left -= need.length;
+        doseDays++;
+      }
     }
-    return Supply(last, last == null ? 0 : dayDate(last).difference(dayDate(today)).inDays + 1, enough: left > 0);
+    return Supply(
+      last,
+      last == null ? 0 : dayDate(last).difference(dayDate(today)).inDays + 1,
+      doseDays: doseDays,
+      lastSlot: lastSlot,
+      enough: left > 0,
+    );
   }
 }
 
 String daysText(List<int> days) => days.length == 7 ? '매일' : [for (final d in days) weekdays[d - 1]].join('·');
 
-/// 약이 언제까지 남는지. [days]는 오늘부터 [lastDay]까지의 날 수(오늘 포함).
+/// 약이 언제까지 남는지. [days]는 오늘부터 [lastDay]까지 달력의 날 수(오늘 포함).
 class Supply {
-  const Supply(this.lastDay, this.days, {this.enough = false});
+  const Supply(this.lastDay, this.days, {this.doseDays = 0, this.lastSlot, this.enough = false});
   final String? lastDay;
   final int days;
+
+  /// 하루치를 다 먹을 수 있는 날의 수. 약을 먹는 날만 센다(월·수·금 약이면 그 요일만).
+  final int doseDays;
+
+  /// 마지막 날에 하루치를 다 못 채울 때, 먹을 수 있는 마지막 때.
+  final Slot? lastSlot;
 
   /// [maxDays] 넘게 남았다.
   final bool enough;
   static const maxDays = 730;
 
-  /// 닷새 안에 떨어진다.
+  /// 닷새 안에 떨어진다(달력 날짜로 센다).
   bool get low => !enough && days <= 5;
 
+  /// 약국 봉투처럼 "12월 25일까지 먹을 수 있어요 (2일분)".
   String get text {
     if (lastDay == null) return '남은 약이 모자라요';
     if (enough) return '2년 넘게 남았어요';
-    return '약 ${days < 7 ? '$days일' : '${days ~/ 7}주'} 남았어요 · ${shortDate(lastDay!)}까지';
+    if (lastSlot != null) return '${shortDate(lastDay!)} ${lastSlot!.label}까지 먹을 수 있어요';
+    return '${shortDate(lastDay!)}까지 먹을 수 있어요 ($doseDays일분)';
   }
 }
 
@@ -437,8 +461,17 @@ class AppData {
 
   Supply supply(Med m, String today) => m.supply(
     today,
-    leftToday: doses(today).where((d) => d.med.id == m.id && d.pending && m.slotsOn(today).contains(d.slot)).length,
+    leftToday: [
+      for (final d in doses(today))
+        if (d.med.id == m.id && d.pending && m.slotsOn(today).contains(d.slot)) d.slot,
+    ],
   );
+
+  /// 약 [id]가 [day]에 이미 먹었거나 건너뛴 때.
+  Set<Slot> settledSlots(int id, String day) => {
+    for (final d in doses(day))
+      if (d.med.id == id && !d.pending) d.slot,
+  };
 }
 
 class MonthStat {

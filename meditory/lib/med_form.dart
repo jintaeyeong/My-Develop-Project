@@ -385,17 +385,21 @@ class _MedFormState extends State<MedForm> {
     final start = _start ?? old?.startDay ?? today;
     // 지금 적은 대로면 언제까지 먹을 수 있는지 바로 보여 준다.
     final stock = _stockValue;
-    final supply = !_ready || _rescue || stock == null
-        ? null
-        : Med(
-            id: old?.id ?? 0,
-            name: '',
-            dose: _dose,
-            unit: _unit,
-            meal: _meal,
-            stock: stock,
-            schedules: StoreScope.of(context).plannedSchedules(old, _slotList, _dayList, _start),
-          ).supply(today);
+    Supply? supply;
+    if (_ready && !_rescue && stock != null) {
+      final planned = Med(
+        id: old?.id ?? 0,
+        name: '',
+        dose: _dose,
+        unit: _unit,
+        meal: _meal,
+        stock: stock,
+        schedules: StoreScope.of(context).plannedSchedules(old, _slotList, _dayList, _start),
+      );
+      // 내 약 카드와 같은 날짜가 나오게, 오늘 이미 먹었거나 건너뛴 때는 뺀다.
+      final settled = old == null ? const <Slot>{} : data.settledSlots(old.id, today);
+      supply = planned.supply(today, leftToday: [...planned.slotsOn(today).where((x) => !settled.contains(x))]);
+    }
     final otherUnit = !units.contains(_unit);
     // 꼭 적어야 하는 칸은 제목 옆에 빨간 별표를 붙인다(화면 읽기에서는 "필수").
     Widget title(String text, {bool must = false}) => must

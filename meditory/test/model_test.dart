@@ -83,24 +83,59 @@ void main() {
 
   group('언제까지 먹을 수 있는지', () {
     // today = 12월 22일 화요일
-    test('남은 양과 먹는 때로 마지막 날과 남은 기간을 계산한다', () {
+    test('마지막 날과, 하루치를 다 먹는 날의 수(일분)를 적는다', () {
+      // 2정, 하루 1번: 오늘과 내일.
+      final small = med(1, [Slot.morning], stock: 2).supply(today);
+      expect((small.lastDay, small.doseDays, small.text), ('2026-12-23', 2, '12월 23일까지 먹을 수 있어요 (2일분)'));
       final two = med(1, [Slot.morning, Slot.evening], stock: 10).supply(today);
-      expect((two.lastDay, two.days, two.low, two.text), ('2026-12-26', 5, true, '약 5일 남았어요 · 12월 26일까지'));
+      expect((two.lastDay, two.days, two.low, two.text), ('2026-12-26', 5, true, '12월 26일까지 먹을 수 있어요 (5일분)'));
+      // 주 단위로 줄여 적지 않는다. 연말을 넘어가도 맞다.
       final month = med(1, [Slot.morning], stock: 30).supply(today);
-      expect((month.lastDay, month.low, month.text), ('2027-01-20', false, '약 4주 남았어요 · 1월 20일까지'));
+      expect((month.lastDay, month.low, month.text), ('2027-01-20', false, '1월 20일까지 먹을 수 있어요 (30일분)'));
       expect(med(1, [Slot.morning, Slot.evening], stock: 12).supply(today).low, isFalse);
+      // 월말: 11월 28일부터 4정이면 12월 1일까지.
+      expect(med(1, [Slot.morning], stock: 4, from: '2026-11-01').supply('2026-11-28').text, '12월 1일까지 먹을 수 있어요 (4일분)');
+      expect(med(1, [Slot.morning], stock: 3, from: '2026-11-01').supply('2026-12-30').text, '1월 1일까지 먹을 수 있어요 (3일분)');
     });
 
-    test('먹는 요일만 센다: 월·수·금 6번이면 2주', () {
+    test('마지막 날에 하루치를 다 못 채우면 어느 때까지인지 적고 일분은 뺀다', () {
+      // 3정, 하루 2번: 오늘 아침·저녁, 내일 아침.
+      final s = med(1, [Slot.morning, Slot.evening], stock: 3).supply(today);
+      expect((s.lastDay, s.lastSlot, s.doseDays, s.text), ('2026-12-23', Slot.morning, 1, '12월 23일 아침까지 먹을 수 있어요'));
+      // 오늘 아침을 이미 먹었으면(남은 3정): 오늘 저녁, 내일 아침·저녁.
+      final after = med(1, [Slot.morning, Slot.evening], stock: 3).supply(today, leftToday: [Slot.evening]);
+      expect((after.lastDay, after.lastSlot, after.text), ('2026-12-23', null, '12월 23일까지 먹을 수 있어요 (2일분)'));
+      // 하루 3번에 5정: 내일 점심까지. 오늘 것도 못 채우면 오늘의 그때까지.
+      final three = med(1, Slot.timedSlots, stock: 5).supply(today);
+      expect(three.text, '12월 23일 점심까지 먹을 수 있어요');
+      expect(med(1, Slot.timedSlots, stock: 1).supply(today).text, '12월 22일 아침까지 먹을 수 있어요');
+      expect(med(1, [Slot.evening, Slot.morning], stock: 1).supply(today).lastSlot, Slot.morning); // 고른 순서와 상관없이
+    });
+
+    test('일분은 약을 먹는 날만 센다: 월·수·금 6번이면 6일분. 곧 떨어져요는 달력 날짜로 본다', () {
       final s = med(1, [Slot.morning], stock: 6, days: mwf).supply(today);
       // 수 금 / 월 수 금 / 월
-      expect((s.lastDay, s.days, s.text), ('2027-01-04', 14, '약 2주 남았어요 · 1월 4일까지'));
+      expect((s.lastDay, s.days, s.doseDays, s.text), ('2027-01-04', 14, 6, '1월 4일까지 먹을 수 있어요 (6일분)'));
+      // 2번 남았으면 수, 금: 나흘 뒤에 떨어지므로 알린다. 3번이면 다음 월요일(이레)이라 아직 아니다.
+      final two = med(1, [Slot.morning], stock: 2, days: mwf).supply(today);
+      expect((two.lastDay, two.doseDays, two.days, two.low), ('2026-12-25', 2, 4, true));
+      final three = med(1, [Slot.morning], stock: 3, days: mwf).supply(today);
+      expect((three.lastDay, three.doseDays, three.days, three.low), ('2026-12-28', 3, 7, false));
     });
 
     test('오늘 이미 먹은 것은 다시 세지 않고, 시작 전인 약은 시작하는 날부터 센다', () {
-      expect(med(1, [Slot.morning, Slot.evening], stock: 3).supply(today, leftToday: 1).lastDay, '2026-12-23');
+      expect(
+        med(1, [Slot.morning, Slot.evening], stock: 3).supply(today, leftToday: [Slot.evening]).lastDay,
+        '2026-12-23',
+      );
+      // 오늘 것을 다 먹었으면 내일부터.
+      expect(med(1, [Slot.morning], stock: 2).supply(today, leftToday: []).text, '12월 24일까지 먹을 수 있어요 (2일분)');
       final later = med(1, [Slot.morning], stock: 3, from: '2026-12-28').supply(today);
-      expect(later.lastDay, '2026-12-30');
+      expect((later.lastDay, later.doseDays, later.text), ('2026-12-30', 3, '12월 30일까지 먹을 수 있어요 (3일분)'));
+      // 내일 시작.
+      expect(med(1, [Slot.morning], stock: 2, from: '2026-12-23').supply(today).text, '12월 24일까지 먹을 수 있어요 (2일분)');
+      // 지난 날에 시작한 약은 오늘부터.
+      expect(med(1, [Slot.morning], stock: 2, from: '2026-12-01').supply(today).lastDay, '2026-12-23');
     });
 
     test('한 번 먹을 양도 안 남았으면 모자라다고 한다', () {
@@ -112,8 +147,13 @@ void main() {
     test('반 알과 mL처럼 소수여도 맞다', () {
       // 반 알씩 하루 두 번 = 하루 1정. 5.5정이면 5일하고 한 번 더.
       final half = med(1, [Slot.morning, Slot.evening], stock: 5.5, dose: 0.5).supply(today);
-      expect((half.lastDay, half.days), ('2026-12-27', 6));
-      expect(med(1, [Slot.morning], stock: 30, dose: 7.5).supply(today).days, 4);
+      expect((half.lastDay, half.days, half.text), ('2026-12-27', 6, '12월 27일 아침까지 먹을 수 있어요'));
+      expect(med(1, [Slot.morning], stock: 2, dose: 0.5).supply(today).text, '12월 25일까지 먹을 수 있어요 (4일분)');
+      // 7.5 mL씩 30 mL면 4번.
+      final ml = med(1, [Slot.morning], stock: 30, dose: 7.5).supply(today);
+      expect((ml.days, ml.text), (4, '12월 25일까지 먹을 수 있어요 (4일분)'));
+      // 남는 자투리(5 mL)는 한 번 양이 안 되므로 세지 않는다.
+      expect(med(1, [Slot.morning], stock: 35, dose: 7.5).supply(today).doseDays, 4);
     });
   });
 

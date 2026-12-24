@@ -285,7 +285,7 @@ void main() {
     );
     expect(s.data.doses(today), isEmpty);
     expect(s.data.doses('2026-12-25'), hasLength(1));
-    expect(s.data.supply(s.data.meds.single, today).text, '약 6일 남았어요 · 12월 27일까지');
+    expect(s.data.supply(s.data.meds.single, today).text, '12월 27일까지 먹을 수 있어요 (3일분)');
     // 시작 전에 먹는 때를 고쳐도 시작하는 날은 당겨지지 않는다.
     final m = s.data.meds.single;
     await s.saveMed(m, name: m.name, dose: 10, unit: '정', meal: '식후', stock: 30, slots: [Slot.evening]);
@@ -594,7 +594,7 @@ void main() {
       expect(s.data.doses(today), isEmpty);
       final plan = planAlarms(s.data, at(today, '09:12'));
       expect(plan.map((a) => a.at).reduce((a, b) => a.isBefore(b) ? a : b), at('2026-12-28', '09:00'));
-      expect(s.data.supply(s.data.meds.single, today).text, contains('남았어요'));
+      expect(s.data.supply(s.data.meds.single, today).text, contains('먹을 수 있어요'));
     });
 
     test('당기기: 새로 생긴 날만 채우고 이미 있는 기록은 덮어쓰지 않는다', () async {

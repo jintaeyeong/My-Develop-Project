@@ -414,7 +414,7 @@ void main() {
       for (final d in ['화', '목', '토', '일']) {
         await tap(find.bySemanticsLabel('$d요일'));
       }
-      expect(find.textContaining('남았어요'), findsOneWidget);
+      expect(find.textContaining('먹을 수 있어요'), findsOneWidget);
 
       // 하나도 없으면 저장되지 않고 이유를 알려 준다.
       for (final d in ['월', '수', '금']) {
@@ -444,7 +444,7 @@ void main() {
       await tester.tap(find.text('내 약'));
       await tester.pumpAndSettle();
       expect(find.text('월·수·금 · 하루 1번 · 아침 · 1정'), findsOneWidget);
-      expect(find.text('약 10주 남았어요 · 3월 1일까지'), findsOneWidget);
+      expect(find.text('3월 1일까지 먹을 수 있어요 (30일분)'), findsOneWidget);
       // 내 약통은 두 묶음으로 나뉘고, 묶음마다 추가 버튼이 있다.
       expect(find.text('평소 먹는 약', findRichText: true), findsOneWidget);
       expect((find.text('+ 평소 먹는 약 추가').evaluate().length, find.text('+ 새 약 추가').evaluate().length), (1, 0));
@@ -1809,6 +1809,72 @@ void main() {
       expect(find.text('수정했어요'), findsOneWidget);
       expect(store.data.meds.single.slots, [Slot.morning, Slot.evening]);
     });
+  });
+
+  for (final (big, width) in [(false, 360.0), (true, 320.0)]) {
+    testWidgets('언제까지 먹을 수 있는지: 내 약 카드와 약 수정 화면이 같은 말을 한다 (크게 보기 $big, 폭 $width)', (tester) async {
+      final store = await start(tester, names: [], big: big, width: width);
+      await store.saveMed(
+        null,
+        name: '혈압약',
+        dose: 10,
+        unit: '정',
+        meal: '식후',
+        stock: 40,
+        slots: [Slot.morning, Slot.evening],
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      // 문구가 길어도 자르지 않고 줄을 바꾼다.
+      void whole(String text) {
+        final p = tester.renderObject<RenderParagraph>(
+          find.descendant(of: find.text(text), matching: find.byType(RichText)),
+        );
+        expect((p.didExceedMaxLines, p.maxLines), (false, null));
+      }
+
+      // 오늘 아침을 먹었다: 남은 3정은 오늘 저녁, 내일 아침·저녁.
+      await tap(find.text('복용').first);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      const text = '12월 23일까지 먹을 수 있어요 (2일분)';
+      await tap(find.text('내 약'));
+      expect(find.text(text), findsOneWidget);
+      whole(text);
+      await tap(find.text('혈압약'));
+      expect(find.text(text), findsOneWidget);
+      whole(text);
+
+      // 고치는 중인 먹는 때와 양도 바로 반영한다: 점심을 더하면 오늘 점심·저녁, 내일 아침.
+      await tap(find.text('점심'));
+      expect(find.text('12월 23일 아침까지 먹을 수 있어요'), findsOneWidget);
+      await tap(find.text('점심'));
+      expect(find.text(text), findsOneWidget);
+      await typeStock(tester, '2');
+      expect(find.text('12월 23일 아침까지 먹을 수 있어요'), findsOneWidget);
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      expect(find.text('12월 23일 아침까지 먹을 수 있어요'), findsOneWidget); // 내 약 카드
+      whole('12월 23일 아침까지 먹을 수 있어요');
+      expect(find.text('곧 떨어져요'), findsOneWidget);
+    });
+  }
+
+  testWidgets('약 추가 화면: 2정에 하루 1번이면 내일까지 2일분, 시작이 내일이면 그날부터', (tester) async {
+    await start(tester, names: []);
+    await tester.tap(find.text('+ 첫 약 담기'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '감기약');
+    await tester.tap(find.text('아침'));
+    await typeStock(tester, '2');
+    expect(find.text('12월 23일까지 먹을 수 있어요 (2일분)'), findsOneWidget);
+    expect(find.textContaining('남았어요'), findsNothing);
   });
 
   group('설정의 약 시간 알림', () {
