@@ -133,3 +133,68 @@ class DoseRow extends StatelessWidget {
     );
   }
 }
+
+/// 비상약을 먹은 기록 한 줄. [취소]는 먹은 기록 지우기와 같은 확인 창을 거친다.
+class RescueRow extends StatelessWidget {
+  const RescueRow(this.log, {super.key});
+  final RescueLog log;
+
+  Future<void> _cancel(BuildContext context) async {
+    final store = StoreScope.of(context), toast = toaster(context);
+    final when = log.day == store.today ? '' : '${shortDate(log.day)} ';
+    final yes = await askBefore(
+      context,
+      title: '먹은 기록을 지울까요?',
+      name: log.name,
+      message: '$when${log.time}에 먹은 비상약 기록이 사라져요.\n마지막으로 먹은 시간도 다시 계산돼요.',
+      yes: '기록 지우기',
+    );
+    if (!yes) return;
+    final undo = await store.cancelRescue(log);
+    toast('비상약 기록을 지웠어요', undo);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 11),
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        child: SoftCard(
+          padding: const EdgeInsets.fromLTRB(14, 5, 6, 5),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: s.rowHeight - 10),
+            child: Row(
+              children: [
+                const KitBadge(),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: MergeSemantics(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(log.name, style: ts(s.name, weight: bold)),
+                        Text(
+                          [
+                            '${log.time} 복용',
+                            if (log.reason != null) log.reason!,
+                            doseLabel(log.dose, log.unit),
+                          ].join(' · '),
+                          style: ts(s.desc, color: C.sub),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                TextTap('취소', label: '${log.name} ${log.time} 기록 취소', onTap: () => _cancel(context)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

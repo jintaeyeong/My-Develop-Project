@@ -16,14 +16,14 @@ class Repo {
     final db = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'meditory.db'),
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         // 뒤에서 도는 쪽이 닫아도 앱의 연결이 끊기지 않게 따로 연다.
         singleInstance: !background,
         onCreate: (db, _) async {
           await db.execute('''
 CREATE TABLE meds(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, dose INTEGER NOT NULL,
-  unit TEXT NOT NULL, meal TEXT NOT NULL, stock INTEGER NOT NULL, ended_on TEXT)''');
+  unit TEXT NOT NULL, meal TEXT NOT NULL, stock INTEGER NOT NULL, ended_on TEXT, gap INTEGER NOT NULL DEFAULT 0)''');
           await db.execute('''
 CREATE TABLE schedules(
   med_id INTEGER NOT NULL, from_day TEXT NOT NULL, slots TEXT NOT NULL,
@@ -36,6 +36,7 @@ CREATE TABLE dose_logs(
 CREATE TABLE snoozes(
   day TEXT NOT NULL, slot TEXT NOT NULL, count INTEGER NOT NULL, until INTEGER NOT NULL, PRIMARY KEY(day, slot))''');
           await db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+          await db.execute(_rescueTable);
         },
         onUpgrade: (db, from, _) async {
           if (from < 2) {
@@ -47,6 +48,11 @@ CREATE TABLE snoozes(
             // 먹는 요일을 더했다. 전에 담은 약은 모두 매일이다.
             await db.execute("ALTER TABLE schedules ADD COLUMN days TEXT NOT NULL DEFAULT '$_everyDay'");
           }
+          if (from < 4) {
+            // 비상약: 다시 먹기까지 간격과, 먹은 기록.
+            await db.execute('ALTER TABLE meds ADD COLUMN gap INTEGER NOT NULL DEFAULT 0');
+            await db.execute(_rescueTable);
+          }
         },
       ),
     );
@@ -54,6 +60,12 @@ CREATE TABLE snoozes(
   }
 
   Future<void> close() => _db.close();
+
+  /// 비상약을 먹은 기록. 약을 고치거나 지워도 남게 이름, 양, 단위를 같이 적는다.
+  static const _rescueTable = '''
+CREATE TABLE rescue_logs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, med_id INTEGER NOT NULL, at INTEGER NOT NULL, name TEXT NOT NULL,
+  dose INTEGER NOT NULL, unit TEXT NOT NULL, used INTEGER NOT NULL, reason TEXT)''';
 
   static const _everyDay = '1,2,3,4,5,6,7';
   static String _joinDays(Iterable<int> d) => ([...d]..sort()).join(',');
@@ -85,6 +97,7 @@ CREATE TABLE snoozes(
           meal: r['meal'] as String,
           stock: r['stock'] as int,
           endedOn: r['ended_on'] as String?,
+          gap: r['gap'] as int,
           schedules: schedules[r['id']] ?? const [],
         ),
     ];
@@ -99,11 +112,13 @@ CREATE TABLE snoozes(
           DateTime.fromMillisecondsSinceEpoch(r['until'] as int),
         ),
     };
+    final rescues = [for (final r in await t.query('rescue_logs', orderBy: 'at, id')) _rescue(r)];
     final s = {for (final r in await t.query('settings')) r['key'] as String: r['value'] as String};
     return AppData(
       meds: meds,
       logs: logs,
       snoozes: snoozes,
+      rescues: rescues,
       times: {
         for (final x in Slot.timedSlots)
           x: s['time.${x.name}'] == null
@@ -126,6 +141,57 @@ CREATE TABLE snoozes(
     used: r['used'] as int,
   );
 
+  static RescueLog _rescue(Map<String, Object?> r) => RescueLog(
+    id: r['id'] as int,
+    medId: r['med_id'] as int,
+    at: DateTime.fromMillisecondsSinceEpoch(r['at'] as int),
+    name: r['name'] as String,
+    dose: r['dose'] as int,
+    unit: r['unit'] as String,
+    used: r['used'] as int,
+    reason: r['reason'] as String?,
+  );
+
+  /// 비상약을 [at]에 먹었다고 적고 남은 양을 줄인다. 하루에 여러 번 적을 수 있다.
+  Future<RescueLog?> addRescue(int medId, DateTime at, String? reason) => _db.transaction((t) async {
+    final meds = await t.query('meds', where: 'id = ?', whereArgs: [medId]);
+    if (meds.isEmpty) return null;
+    final m = meds.first, dose = m['dose'] as int, stock = m['stock'] as int;
+    final row = {
+      'med_id': medId,
+      'at': at.millisecondsSinceEpoch,
+      'name': m['name'],
+      'dose': dose,
+      'unit': m['unit'],
+      'used': dose < stock ? dose : stock,
+      'reason': reason,
+    };
+    final id = await t.insert('rescue_logs', row);
+    await t.update('meds', {'stock': stock - (row['used']! as int)}, where: 'id = ?', whereArgs: [medId]);
+    return _rescue({...row, 'id': id});
+  });
+
+  /// 그 기록을 지우고 그때 뺀 만큼 남은 양을 되돌린다.
+  Future<void> removeRescue(RescueLog log) => _db.transaction((t) async {
+    if (await t.delete('rescue_logs', where: 'id = ?', whereArgs: [log.id]) == 0) return;
+    await t.rawUpdate('UPDATE meds SET stock = stock + ? WHERE id = ?', [log.used, log.medId]);
+  });
+
+  /// 지운 기록을 그대로 되살린다(되돌리기).
+  Future<void> restoreRescue(RescueLog log) => _db.transaction((t) async {
+    await t.insert('rescue_logs', {
+      'id': log.id,
+      'med_id': log.medId,
+      'at': log.at.millisecondsSinceEpoch,
+      'name': log.name,
+      'dose': log.dose,
+      'unit': log.unit,
+      'used': log.used,
+      'reason': log.reason,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await t.rawUpdate('UPDATE meds SET stock = MAX(stock - ?, 0) WHERE id = ?', [log.used, log.medId]);
+  });
+
   Future<void> setFlag(String key, bool on) => _setting(_db, key, on ? '1' : '0');
   Future<void> setTime(Slot slot, TimeRange r) {
     if (!r.valid) throw ArgumentError('끝 시간이 시작보다 늦어야 한다');
@@ -135,7 +201,7 @@ CREATE TABLE snoozes(
   static Future<void> _setting(DatabaseExecutor t, String key, String value) =>
       t.insert('settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
 
-  /// [start]는 먹기 시작하는 날.
+  /// 평소 먹는 약을 더한다. [start]는 먹기 시작하는 날.
   Future<int> addMed({
     required String name,
     required int dose,
@@ -157,6 +223,23 @@ CREATE TABLE snoozes(
     await t.insert('schedules', {'med_id': id, 'from_day': start, 'slots': _joinSlots(slots), 'days': _joinDays(days)});
     return id;
   });
+
+  /// 비상약을 더하거나([id]가 null) 고친다. 먹는 때와 요일이 없다.
+  Future<void> saveRescueMed({
+    int? id,
+    required String name,
+    required int dose,
+    required String unit,
+    required int stock,
+    required int gap,
+  }) async {
+    final row = {'name': name, 'dose': dose, 'unit': unit, 'stock': stock, 'gap': gap};
+    if (id == null) {
+      await _db.insert('meds', {...row, 'kind': MedKind.asNeeded.name, 'meal': ''});
+    } else {
+      await _db.update('meds', row, where: 'id = ?', whereArgs: [id]);
+    }
+  }
 
   /// [stock]이 null이면 남은 양은 건드리지 않는다. 먹는 때나 요일을 바꾸면 [today]부터 적용한다.
   Future<void> updateMed(
@@ -254,7 +337,7 @@ CREATE TABLE snoozes(
 
   /// 처음 상태로. 온보딩부터 다시 나온다. 글씨 크기와 이미 거절한 제시간 알림 안내만 남긴다.
   Future<void> reset() => _db.transaction((t) async {
-    for (final table in ['meds', 'schedules', 'dose_logs', 'snoozes']) {
+    for (final table in ['meds', 'schedules', 'dose_logs', 'snoozes', 'rescue_logs']) {
       await t.delete(table);
     }
     await t.delete('settings', where: "key NOT IN ('big', 'askedExact')");

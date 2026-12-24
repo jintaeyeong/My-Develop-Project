@@ -49,7 +49,7 @@ MEDITORY_KEY_PROPERTIES=/키를/둔/폴더/key.properties tool/build_release.sh
 | `lib/alarms.dart` | 알림 계획과 예약, 알림 버튼 |
 | `lib/store.dart` | 화면 상태. 바꿀 때마다 저장 → 다시 읽기 → 알림 맞추기 |
 | `lib/theme.dart` | 색, 기본/크게 보기 크기 표 |
-| `lib/*_page.dart`, `med_form.dart`, `onboarding.dart` | 화면 |
+| `lib/*_page.dart`, `med_form.dart`, `rescue_sheet.dart`, `onboarding.dart` | 화면 |
 | `lib/links.dart` | 앱 밖으로 나가는 주소(처리방침, 문의 메일) |
 
 ## 알아 둘 것
@@ -60,7 +60,7 @@ MEDITORY_KEY_PROPERTIES=/키를/둔/폴더/key.properties tool/build_release.sh
 - 알림은 요일과 시간대마다 "매주 반복" 하나씩이라 앱을 오래 안 열어도 이어진다. 오늘 미리 챙긴 시간대만 반복을 빼고 한 번짜리 알림 8주치로 바꿔 두며, 앱을 열거나 기록하거나 알림 버튼을 누르면 다시 반복으로 돌아온다.
 - 양(한 번 먹는 양, 남은 양, 기록)은 10배 한 정수로 저장한다(0.5정 = 5, 7.5mL = 75). 소수로 계산하지 않아 반 알을 먹고 지워도 남은 양이 정확하다.
 - 약마다 먹는 요일과 먹기 시작하는 날이 있다. 안 먹는 날은 먹을 약, 복용률, 도토리, 달력, 이어 모으기에 세지 않고 알림도 없다. "약 3주 남았어요 · 1월 14일까지"는 이 요일과 시작하는 날을 따라 하루씩 세어 계산한다.
-- DB 버전은 3이다(2: 양을 10배 정수로, 3: 먹는 요일). `test/fixtures/meditory_v1.db`는 버전 1 앱으로 만든 실제 파일이고, 열어서 옮겨지는지 테스트한다.
+- DB 버전은 4다(2: 양을 10배 정수로, 3: 먹는 요일, 4: 비상약). `test/fixtures/`의 `meditory_v1.db`, `meditory_v3.db`는 그 버전 앱으로 만든 실제 파일이고, 열어서 옮겨지는지 테스트한다.
 - 먹는 때를 바꾸거나 약을 지워도 지난 기록의 기준은 그대로다(`schedules`, `ended_on`).
-- 비상약은 `MedKind.asNeeded` 자리만 있다. 붙일 때는 DB 버전을 올려 간격·이유 칸과 표를 더한다.
+- 비상약(`MedKind.asNeeded`)은 먹는 때와 알림이 없고 복용률, 발자국, 도토리, 달력의 일부·놓침에 세지 않는다. 먹은 기록(`rescue_logs`)에는 그때의 약 이름, 양, 단위를 같이 적어, 약을 고치거나 지워도 그대로 남는다. 다시 먹기까지 간격은 사용자가 고르고, 앱은 지난 시간을 알려 주기만 한다.
 - `integration_test/seed_test.dart`는 에뮬레이터에 확인용 약을 담는다. 실제로 쓰는 폰에서 돌리지 않는다.

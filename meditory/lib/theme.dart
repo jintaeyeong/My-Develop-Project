@@ -19,6 +19,8 @@ abstract final class C {
   static const yellow = Color(0xFFE8A33D);
   static const red = Color(0xFFC9493B);
   static const faint = Color(0xFFC9B59C);
+  static const violet = Color(0xFF7A5FB8); // 비상약
+  static const violetSoft = Color(0xFFEFE8FA);
 }
 
 /// 크게 보기 크기 표. 화면은 하나이고 이 값만 바뀐다.

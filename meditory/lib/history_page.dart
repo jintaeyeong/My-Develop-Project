@@ -27,6 +27,9 @@ class _HistoryPageState extends State<HistoryPage> {
     final isThis = month.year == t.year && month.month == t.month;
     final stat = data.month(month.year, month.month, today);
     final streak = data.streak(today);
+    // 비상약을 쓰는 사람에게만 보라색 표시를 보여 준다.
+    final showRescue = data.rescueMeds.isNotEmpty || data.rescues.isNotEmpty;
+    final rescueCount = data.rescues.where((r) => r.at.year == month.year && r.at.month == month.month).length;
     void go(int n) => setState(() {
       _month = DateTime(month.year, month.month + n);
       _picked = null;
@@ -67,21 +70,45 @@ class _HistoryPageState extends State<HistoryPage> {
                         Text(streak > 0 ? '$streak일째 이어 모으는 중' : '오늘부터 모아 봐요', style: ts(s.desc, color: C.sub)),
                     ],
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                    decoration: BoxDecoration(color: C.kernel, borderRadius: BorderRadius.circular(99)),
-                    child: Text.rich(
-                      TextSpan(
-                        style: ts(s.big ? 15 : 12, color: C.chestnut),
-                        children: [
-                          const TextSpan(text: '복용률  '),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                        decoration: BoxDecoration(color: C.kernel, borderRadius: BorderRadius.circular(99)),
+                        child: Text.rich(
                           TextSpan(
-                            text: stat.percent == null ? '-' : '${stat.percent}%',
-                            style: const TextStyle(fontWeight: bold),
+                            style: ts(s.big ? 15 : 12, color: C.chestnut),
+                            children: [
+                              const TextSpan(text: '복용률  '),
+                              TextSpan(
+                                text: stat.percent == null ? '-' : '${stat.percent}%',
+                                style: const TextStyle(fontWeight: bold),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                      if (showRescue)
+                        Container(
+                          margin: const EdgeInsets.only(top: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                          decoration: BoxDecoration(color: C.violetSoft, borderRadius: BorderRadius.circular(99)),
+                          child: Text.rich(
+                            TextSpan(
+                              style: ts(s.big ? 15 : 12, color: C.violet),
+                              children: [
+                                const TextSpan(text: '비상약  '),
+                                TextSpan(
+                                  text: '$rescueCount번',
+                                  style: const TextStyle(fontWeight: bold),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -119,10 +146,11 @@ class _HistoryPageState extends State<HistoryPage> {
                 spacing: 14,
                 runSpacing: 4,
                 children: [
-                  for (final (icon, text) in const [
-                    (Acorn(size: 16), '모두 복용'),
-                    (Dot(C.yellow), '일부'),
-                    (Dot(C.red), '놓침'),
+                  for (final (icon, text) in [
+                    (const Acorn(size: 16), '모두 복용'),
+                    (const Dot(C.yellow), '일부'),
+                    (const Dot(C.red), '놓침'),
+                    if (showRescue) (const Dot(C.violet), '비상약'),
                   ])
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -173,10 +201,11 @@ class _HistoryPageState extends State<HistoryPage> {
 
   Widget _cell(Store store, Sz s, String day, int d, String today) {
     final mark = store.data.mark(day, today), on = day == _picked, future = day.compareTo(today) > 0;
+    final rescued = store.data.rescues.any((r) => r.day == day);
     return Tap(
       min: 0,
       selected: on,
-      label: '${shortDate(day)} ${markLabel(mark)}',
+      label: '${shortDate(day)} ${markLabel(mark)}${rescued ? ' 비상약' : ''}',
       onTap: () => setState(() => _picked = day),
       child: Container(
         width: double.infinity,
@@ -200,7 +229,17 @@ class _HistoryPageState extends State<HistoryPage> {
                 height: 1.2,
               ),
             ),
-            SizedBox(height: 23, child: Center(child: MarkIcon(mark, size: 23))),
+            SizedBox(
+              height: 23,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  MarkIcon(mark, size: rescued ? 19 : 23),
+                  // 비상약을 먹은 날은 보라 점을 하나 더 찍는다.
+                  if (rescued) const Padding(padding: EdgeInsets.only(left: 2), child: Dot(C.violet, size: 7)),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -211,6 +250,7 @@ class _HistoryPageState extends State<HistoryPage> {
     final s = Sz.of(context);
     final future = day.compareTo(today) > 0;
     final doses = future ? const <Dose>[] : store.data.doses(day);
+    final rescues = store.data.rescuesOn(day);
     return [
       Padding(
         padding: const EdgeInsets.only(top: 18, bottom: 8),
@@ -228,7 +268,7 @@ class _HistoryPageState extends State<HistoryPage> {
           ],
         ),
       ),
-      if (doses.isEmpty)
+      if (doses.isEmpty && rescues.isEmpty)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 24),
           child: Text(
@@ -238,6 +278,10 @@ class _HistoryPageState extends State<HistoryPage> {
           ),
         ),
       for (final d in doses) DoseRow(day, d, key: ValueKey((day, d.med.id, d.slot))),
+      if (rescues.isNotEmpty) ...[
+        const SectionTitle('비상약'),
+        for (final r in rescues) RescueRow(r, key: ValueKey(('rescue', r.id))),
+      ],
     ];
   }
 }

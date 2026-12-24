@@ -304,4 +304,110 @@ void main() {
     await s.clear(today, s.data.doses(today).first);
     expect(s.data.meds.single.stockText, '3정');
   });
+
+  group('비상약', () {
+    late DateTime now;
+    Future<Store> open(Repo repo) => Store.open(repo, FakeAlarms(), clock: () => now);
+    Future<Store> withPill(Repo repo, {int dose = 10, int stock = 80, int gap = 4}) async {
+      now = at(today, '08:00');
+      final s = await open(repo);
+      await s.saveRescueMed(null, name: '두통약', dose: dose, unit: '정', stock: stock, gap: gap);
+      return s;
+    }
+
+    test('하루에 여러 번 적을 수 있고, 취소하면 남은 양이 정확히 돌아오고, 되돌릴 수 있다', () async {
+      final s = await withPill(await memoryRepo(), dose: 5, stock: 145);
+      Med pill() => s.data.rescueMeds.single;
+      await s.takeRescue(pill(), '두통');
+      now = at(today, '13:30');
+      final undoSecond = await s.takeRescue(pill(), null);
+      expect(s.data.rescuesOn(today).map((r) => (r.time, r.reason, r.dose, r.used)), [
+        ('08:00', '두통', 5, 5),
+        ('13:30', null, 5, 5),
+      ]);
+      expect(pill().stockText, '13.5정');
+      expect(s.data.lastRescue(pill().id), at(today, '13:30'));
+
+      // 방금 적은 것 되돌리기.
+      await undoSecond();
+      expect((s.data.rescuesOn(today).length, pill().stockText), (1, '14정'));
+
+      // 취소: 남은 양과 마지막으로 먹은 때가 돌아간다.
+      final first = s.data.rescuesOn(today).single;
+      final undoCancel = await s.cancelRescue(first);
+      expect(s.data.rescues, isEmpty);
+      expect((pill().stock, s.data.lastRescue(pill().id)), (145, null));
+      await undoCancel();
+      expect(s.data.rescuesOn(today).single.time, '08:00');
+      expect((s.data.rescuesOn(today).single.reason, pill().stock), ('두통', 140));
+    });
+
+    test('남은 양이 한 번 먹을 양보다 적으면 있는 만큼만 빼고, 취소하면 그만큼만 돌아온다', () async {
+      final s = await withPill(await memoryRepo(), dose: 20, stock: 10);
+      await s.takeRescue(s.data.rescueMeds.single, null);
+      expect((s.data.rescues.single.used, s.data.rescueMeds.single.stock), (10, 0));
+      await s.cancelRescue(s.data.rescues.single);
+      expect(s.data.rescueMeds.single.stock, 10);
+    });
+
+    test('약을 고치거나 지워도 지난 기록은 먹은 때의 이름, 양, 단위로 남는다', () async {
+      final dir = await Directory.systemTemp.createTemp('meditory');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/t.db';
+      final repo = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+      final s = await withPill(repo);
+      await s.takeRescue(s.data.rescueMeds.single, '몸살·열');
+      await s.saveRescueMed(s.data.rescueMeds.single, name: '진통제', dose: 75, unit: 'mL', stock: 1000, gap: 6);
+      expect((s.data.rescueMeds.single.doseText, s.data.rescueMeds.single.gap), ('7.5mL', 6));
+      await s.deleteMed(s.data.rescueMeds.single);
+      expect(s.data.rescueMeds, isEmpty);
+      await repo.close();
+
+      // 다시 열어도 그대로.
+      final again = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+      final d = await again.load();
+      final log = d.rescues.single;
+      expect((log.name, doseLabel(log.dose, log.unit), log.reason, log.time), ('두통약', '1정', '몸살·열', '08:00'));
+      expect(d.rescueMeds, isEmpty);
+      expect(d.needsOnboarding, isFalse);
+      await again.close();
+    });
+
+    test('처음 상태로 되돌리면 비상약과 기록, 이유가 모두 사라진다', () async {
+      final repo = await memoryRepo();
+      final s = await withPill(repo);
+      await s.takeRescue(s.data.rescueMeds.single, '두통');
+      await s.finishOnboarding();
+      await s.reset();
+      expect(s.data.meds, isEmpty);
+      expect(s.data.rescues, isEmpty);
+      expect(s.data.needsOnboarding, isTrue);
+    });
+
+    for (final (file, meds) in [
+      ('meditory_v1.db', ['혈압약 1정 29정', '유산균 2포 1포', '시럽 2병 0병']),
+      ('meditory_v3.db', ['혈압약 반 알 14정', '시럽 7.5mL 92.5mL', '주사 1번 4번']),
+    ]) {
+      test('옛 파일($file)을 열면 약이 그대로 있고 비상약을 쓸 수 있다', () async {
+        final dir = await Directory.systemTemp.createTemp('meditory');
+        addTearDown(() => dir.delete(recursive: true));
+        final path = '${dir.path}/old.db';
+        await File('test/fixtures/$file').copy(path);
+        final repo = await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate);
+        now = at(today, '10:00');
+        final s = await open(repo);
+        expect(s.data.meds.map((m) => '${m.name} ${m.doseText} ${m.stockText}'), meds);
+        expect(s.data.meds.every((m) => !m.rescue && m.gap == 0), isTrue);
+        expect(s.data.doses(today).where((d) => d.taken), isNotEmpty);
+        expect(s.data.rescues, isEmpty);
+        expect(s.data.rescueMeds, isEmpty);
+
+        await s.saveRescueMed(null, name: '두통약', dose: 10, unit: '정', stock: 80, gap: 4);
+        await s.takeRescue(s.data.rescueMeds.single, '두통');
+        await repo.close();
+        final d = await (await Repo.open(path: path, factory: databaseFactoryFfiNoIsolate)).load();
+        expect((d.rescues.single.name, d.rescueMeds.single.stockText, d.activeMeds.length), ('두통약', '7정', 3));
+      });
+    }
+  });
 }

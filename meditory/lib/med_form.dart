@@ -48,12 +48,19 @@ Future<void> offerExactAlarms(BuildContext context, Store store) async {
 
 /// 02 약 추가·수정
 class MedForm extends StatefulWidget {
-  const MedForm({super.key, this.med});
+  const MedForm({super.key, this.med, this.kind = MedKind.daily});
   final Med? med;
 
-  static Future<void> open(BuildContext context, [Med? med]) async {
+  /// 새 약을 담을 때 처음 골라 둘 종류.
+  final MedKind kind;
+
+  static Future<void> open(BuildContext context, [Med? med, MedKind kind = MedKind.daily]) async {
     final store = StoreScope.of(context), nav = Navigator.of(context);
-    final added = await nav.push(MaterialPageRoute<bool>(builder: (_) => MedForm(med: med)));
+    final added = await nav.push(
+      MaterialPageRoute<bool>(
+        builder: (_) => MedForm(med: med, kind: kind),
+      ),
+    );
     if (added != true) return;
     // 알림 권한은 온보딩에서만 묻는다. 여기서는 제시간에 알림만 한 번 권한다.
     if (nav.mounted && store.shouldOfferExact) await offerExactAlarms(nav.context, store);
@@ -72,6 +79,10 @@ class _MedFormState extends State<MedForm> {
   /// mL처럼 양을 직접 적는 단위에서 쓴다.
   late final _doseText = TextEditingController(text: amountText(_dose));
   late String _meal = widget.med?.meal ?? '식후';
+
+  /// 비상약인지. 저장한 뒤에는 바꿀 수 없다.
+  late bool _rescue = widget.med?.rescue ?? widget.kind == MedKind.asNeeded;
+  late int _gap = widget.med?.gap ?? 0;
   late Set<Slot> _slots = {...?widget.med?.slots};
   late Set<int> _days = {...widget.med?.days ?? everyDay};
 
@@ -88,7 +99,8 @@ class _MedFormState extends State<MedForm> {
   }
 
   int get _stockValue => parseAmount(_stock.text) ?? 0;
-  bool get _ready => _name.text.trim().isNotEmpty && _slots.isNotEmpty && _days.isNotEmpty && doseFits(_dose, _unit);
+  bool get _ready =>
+      _name.text.trim().isNotEmpty && doseFits(_dose, _unit) && (_rescue || (_slots.isNotEmpty && _days.isNotEmpty));
 
   /// 단위를 바꾼다. 그 단위에서 안 되는 양(예: 반 알에서 캡슐)이면 1로 맞춘다.
   void _setUnit(String unit) => setState(() {
@@ -142,12 +154,18 @@ class _MedFormState extends State<MedForm> {
   Future<void> _save() async {
     final name = _name.text.trim();
     if (name.isEmpty) return showToast(context, '약 이름을 적어 주세요');
-    if (_slots.isEmpty) return showToast(context, '먹는 때를 하나 이상 골라 주세요');
-    if (_days.isEmpty) return showToast(context, '먹는 요일을 하나 이상 골라 주세요');
+    if (!_rescue && _slots.isEmpty) return showToast(context, '먹는 때를 하나 이상 골라 주세요');
+    if (!_rescue && _days.isEmpty) return showToast(context, '먹는 요일을 하나 이상 골라 주세요');
     if (!doseFits(_dose, _unit)) return showToast(context, '한 번에 먹는 양을 0보다 크게 적어 주세요');
     if (_saving) return;
     _saving = true;
     final store = StoreScope.of(context), med = widget.med;
+    if (_rescue) {
+      await store.saveRescueMed(med, name: name, dose: _dose, unit: _unit, stock: _stockValue, gap: _gap);
+      if (!mounted) return;
+      showToast(context, med == null ? '$name 비상약에 넣었어요' : '수정했어요');
+      return Navigator.pop(context, false);
+    }
     await store.saveMed(
       med,
       name: name,
@@ -178,7 +196,7 @@ class _MedFormState extends State<MedForm> {
     final today = StoreScope.of(context).today, old = widget.med;
     final start = old?.startDay ?? _start ?? today;
     // 지금 적은 대로면 언제까지 먹을 수 있는지 바로 보여 준다.
-    final supply = !_ready
+    final supply = !_ready || _rescue
         ? null
         : old != null
         ? Med(
@@ -226,7 +244,11 @@ class _MedFormState extends State<MedForm> {
                   ),
                   Expanded(
                     child: Text(
-                      widget.med == null ? '약 추가' : '약 수정',
+                      widget.med == null
+                          ? '약 추가'
+                          : _rescue
+                          ? '비상약 수정'
+                          : '약 수정',
                       textAlign: TextAlign.center,
                       style: ts(s.big ? 20 : 17, weight: bold),
                     ),
@@ -239,11 +261,16 @@ class _MedFormState extends State<MedForm> {
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                   keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                   children: [
+                    if (widget.med == null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _KindToggle(rescue: _rescue, onChanged: (v) => setState(() => _rescue = v)),
+                      ),
                     label('약 이름'),
                     _Field(
                       controller: _name,
                       label: '약 이름',
-                      hint: '예: 혈압약',
+                      hint: _rescue ? '예: 두통약' : '예: 혈압약',
                       formatters: [LengthLimitingTextInputFormatter(40)],
                       onChanged: (_) => setState(() {}),
                     ),
@@ -285,128 +312,158 @@ class _MedFormState extends State<MedForm> {
                         ),
                       ],
                     ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text('먹는 때', style: ts(s.body, weight: bold)),
-                              TextTap(
-                                _editTimes ? '시간 수정 닫기' : '시간 수정',
-                                color: C.chestnut,
-                                onTap: () => setState(() => _editTimes = !_editTimes),
-                              ),
-                            ],
-                          ),
-                          _Badge(_slots.isEmpty ? '골라 주세요' : '하루 ${_slots.length}번', on: _slots.isNotEmpty),
-                        ],
-                      ),
-                    ),
-                    if (_editTimes)
+                    if (!_rescue) ...[
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: SoftCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const TimeEditor(),
-                              Text('바꾼 시간은 다른 약에도 같이 적용돼요', style: hint),
-                            ],
-                          ),
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text('먹는 때', style: ts(s.body, weight: bold)),
+                                TextTap(
+                                  _editTimes ? '시간 수정 닫기' : '시간 수정',
+                                  color: C.chestnut,
+                                  onTap: () => setState(() => _editTimes = !_editTimes),
+                                ),
+                              ],
+                            ),
+                            _Badge(_slots.isEmpty ? '골라 주세요' : '하루 ${_slots.length}번', on: _slots.isNotEmpty),
+                          ],
                         ),
                       ),
-                    _Options(
-                      children: [
-                        for (final x in Slot.values)
-                          ChoiceBox(
-                            text: x.label,
-                            sub: data.slotText(x),
-                            on: _slots.contains(x),
-                            onTap: () => _toggle(x),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _slots.contains(Slot.anytime) ? '시간 상관없이 편할 때 하루 한 번 먹는 약이에요' : '아침·점심·저녁은 여러 개 고를 수 있어요',
-                      style: hint,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 18, bottom: 8),
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text('먹는 요일', style: ts(s.body, weight: bold)),
-                          _Badge(
-                            _days.isEmpty
-                                ? '골라 주세요'
-                                : _days.length == 7
-                                ? '매일'
-                                : '주 ${_days.length}일',
-                            on: _days.isNotEmpty,
-                          ),
-                        ],
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        for (final d in everyDay)
-                          Expanded(
-                            child: _DayButton(
-                              weekdays[d - 1],
-                              on: _days.contains(d),
-                              onTap: () =>
-                                  setState(() => _days = _days.contains(d) ? ({..._days}..remove(d)) : {..._days, d}),
+                      if (_editTimes)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: SoftCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const TimeEditor(),
+                                Text('바꾼 시간은 다른 약에도 같이 적용돼요', style: hint),
+                              ],
                             ),
                           ),
-                      ],
-                    ),
-                    label('먹기 시작하는 날'),
-                    if (old == null)
-                      Tap(
-                        label: '먹기 시작하는 날, ${_start == null ? '오늘' : shortDate(start)}, 누르면 바꾸기',
-                        onTap: () => _pickStart(today),
-                        child: Container(
-                          width: double.infinity,
-                          constraints: const BoxConstraints(minHeight: 48),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            border: Border.all(color: C.line),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  _start == null
-                                      ? '오늘 (${shortDate(today)})'
-                                      : '${shortDate(start)} ${weekdayOf(start)}요일',
-                                  style: ts(s.big ? 20 : 15),
-                                ),
+                        ),
+                      _Options(
+                        children: [
+                          for (final x in Slot.values)
+                            ChoiceBox(
+                              text: x.label,
+                              sub: data.slotText(x),
+                              on: _slots.contains(x),
+                              onTap: () => _toggle(x),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _slots.contains(Slot.anytime) ? '시간 상관없이 편할 때 하루 한 번 먹는 약이에요' : '아침·점심·저녁은 여러 개 고를 수 있어요',
+                        style: hint,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 18, bottom: 8),
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text('먹는 요일', style: ts(s.body, weight: bold)),
+                            _Badge(
+                              _days.isEmpty
+                                  ? '골라 주세요'
+                                  : _days.length == 7
+                                  ? '매일'
+                                  : '주 ${_days.length}일',
+                              on: _days.isNotEmpty,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          for (final d in everyDay)
+                            Expanded(
+                              child: _DayButton(
+                                weekdays[d - 1],
+                                on: _days.contains(d),
+                                onTap: () =>
+                                    setState(() => _days = _days.contains(d) ? ({..._days}..remove(d)) : {..._days, d}),
                               ),
-                              const Icon(Icons.calendar_today_outlined, size: 20, color: C.sub),
+                            ),
+                        ],
+                      ),
+                      label('먹기 시작하는 날'),
+                      if (old == null)
+                        Tap(
+                          label: '먹기 시작하는 날, ${_start == null ? '오늘' : shortDate(start)}, 누르면 바꾸기',
+                          onTap: () => _pickStart(today),
+                          child: Container(
+                            width: double.infinity,
+                            constraints: const BoxConstraints(minHeight: 48),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              border: Border.all(color: C.line),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _start == null
+                                        ? '오늘 (${shortDate(today)})'
+                                        : '${shortDate(start)} ${weekdayOf(start)}요일',
+                                    style: ts(s.big ? 20 : 15),
+                                  ),
+                                ),
+                                const Icon(Icons.calendar_today_outlined, size: 20, color: C.sub),
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        Text(
+                          '${dayDate(start).year}년 ${shortDate(start)} ${weekdayOf(start)}요일부터',
+                          style: ts(s.big ? 18 : 14, color: C.sub),
+                        ),
+                      label('식사'),
+                      _Options(
+                        children: [
+                          for (final x in meals)
+                            ChoiceBox(text: x, on: x == _meal, onTap: () => setState(() => _meal = x)),
+                        ],
+                      ),
+                    ] else ...[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 18, bottom: 8),
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: '다시 먹기까지 간격',
+                                style: ts(s.body, weight: bold),
+                              ),
+                              TextSpan(text: '  (선택)', style: hint),
                             ],
                           ),
                         ),
-                      )
-                    else
-                      Text(
-                        '${dayDate(start).year}년 ${shortDate(start)} ${weekdayOf(start)}요일부터',
-                        style: ts(s.big ? 18 : 14, color: C.sub),
                       ),
-                    label('식사'),
-                    _Options(
-                      children: [
-                        for (final x in meals)
-                          ChoiceBox(text: x, on: x == _meal, onTap: () => setState(() => _meal = x)),
-                      ],
-                    ),
+                      _Options(
+                        children: [
+                          for (final g in gapChoices)
+                            ChoiceBox(
+                              text: g == 0 ? '없음' : '$g시간',
+                              on: g == _gap,
+                              violet: true,
+                              onTap: () => setState(() => _gap = g),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text('먹을 때만 기록해요. 간격은 약 설명서를 보고 직접 골라 주세요. 앱은 알려 주기만 해요.', style: hint),
+                    ],
                     label('지금 남은 양'),
                     Row(
                       children: [
@@ -455,7 +512,7 @@ class _MedFormState extends State<MedForm> {
           minimum: const EdgeInsets.fromLTRB(20, 8, 20, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: [WideButton('저장하기', dim: !_ready, onTap: _save)],
+            children: [WideButton('저장하기', dim: !_ready, color: _rescue ? C.violet : C.acorn, onTap: _save)],
           ),
         ),
       ),
@@ -672,16 +729,28 @@ class _Options extends StatelessWidget {
 }
 
 class ChoiceBox extends StatelessWidget {
-  const ChoiceBox({super.key, required this.text, this.sub, this.label, required this.on, required this.onTap});
+  const ChoiceBox({
+    super.key,
+    required this.text,
+    this.sub,
+    this.label,
+    required this.on,
+    required this.onTap,
+    this.violet = false,
+  });
   final String text;
   final String? sub, label;
   final bool on;
+
+  /// 비상약 쪽 칸은 보라색으로 고른다.
+  final bool violet;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final s = Sz.of(context);
-    final color = on ? C.chestnut : C.text;
+    final strong = violet ? C.violet : C.chestnut;
+    final color = on ? strong : C.text;
     return Tap(
       min: 0,
       label: label,
@@ -692,8 +761,8 @@ class ChoiceBox extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 48),
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
         decoration: BoxDecoration(
-          color: on ? C.kernel : Colors.white,
-          border: Border.all(color: on ? C.chestnut : C.line),
+          color: on ? (violet ? C.violetSoft : C.kernel) : Colors.white,
+          border: Border.all(color: on ? strong : C.line),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
@@ -709,7 +778,7 @@ class ChoiceBox extends StatelessWidget {
             if (sub != null)
               FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text(sub!, style: ts(s.big ? 15 : 11, color: on ? C.chestnut : C.sub)),
+                child: Text(sub!, style: ts(s.big ? 15 : 11, color: on ? strong : C.sub)),
               ),
           ],
         ),
@@ -778,4 +847,53 @@ class _DayButton extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 약 추가 맨 위의 "평소 먹는 약 | 비상약" 전환. 적던 이름과 양은 그대로 둔다.
+class _KindToggle extends StatelessWidget {
+  const _KindToggle({required this.rescue, required this.onChanged});
+  final bool rescue;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context);
+    Widget side(String text, bool value) => Expanded(
+      child: Tap(
+        min: 0,
+        selected: rescue == value,
+        onTap: () => onChanged(value),
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          decoration: BoxDecoration(
+            color: rescue == value ? Colors.white : null,
+            borderRadius: BorderRadius.circular(9),
+            boxShadow: rescue == value
+                ? const [BoxShadow(color: Color(0x14000000), blurRadius: 3, offset: Offset(0, 1))]
+                : null,
+          ),
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                text,
+                style: ts(
+                  s.big ? 18 : 14,
+                  color: rescue == value ? (value ? C.violet : C.text) : C.sub,
+                  weight: rescue == value ? bold : FontWeight.w400,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: const Color(0xFFF1E3CC), borderRadius: BorderRadius.circular(12)),
+      child: Row(children: [side('평소 먹는 약', false), side('비상약', true)]),
+    );
+  }
 }

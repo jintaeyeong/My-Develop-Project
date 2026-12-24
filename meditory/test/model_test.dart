@@ -236,6 +236,76 @@ void main() {
     });
   });
 
+  group('비상약', () {
+    const pill = Med(id: 9, kind: MedKind.asNeeded, name: '두통약', dose: 10, unit: '정', meal: '', stock: 80, gap: 4);
+    RescueLog took(String day, String time, {int id = 1}) =>
+        RescueLog(id: id, medId: 9, at: at(day, time), name: '두통약', dose: 10, unit: '정', used: 10);
+
+    test('간격이 안 지났으면 사실만 알린다. 지났거나 간격이 없으면 아무 말도 없다', () {
+      final d = AppData(meds: const [pill], rescues: [took(today, '10:00')]);
+      expect(d.gapNotice(pill, at(today, '12:00')), '마지막으로 먹은 지 2시간 됐어요. 정한 간격은 4시간이에요');
+      expect(d.gapNotice(pill, at(today, '12:10')), '마지막으로 먹은 지 2시간 10분 됐어요. 정한 간격은 4시간이에요');
+      expect(d.gapNotice(pill, at(today, '10:25')), '마지막으로 먹은 지 25분 됐어요. 정한 간격은 4시간이에요');
+      expect(d.gapNotice(pill, at(today, '14:00')), isNull);
+      const none = Med(id: 9, kind: MedKind.asNeeded, name: '두통약', dose: 10, unit: '정', meal: '', stock: 80);
+      expect(d.gapNotice(none, at(today, '10:05')), isNull);
+      expect(const AppData(meds: [pill]).gapNotice(pill, at(today, '10:05')), isNull);
+    });
+
+    test('자정을 넘어도 맞다', () {
+      final d = AppData(meds: const [pill], rescues: [took('2026-12-21', '23:30')]);
+      expect(d.gapNotice(pill, at(today, '01:00')), '마지막으로 먹은 지 1시간 30분 됐어요. 정한 간격은 4시간이에요');
+      expect(d.gapNotice(pill, at(today, '03:30')), isNull);
+      expect(d.whenText(d.lastRescue(9)!, at(today, '01:00')), '어제 23:30');
+      expect(d.whenText(at(today, '00:10'), at(today, '01:00')), '오늘 00:10');
+      expect(d.whenText(at('2026-12-19', '09:05'), at(today, '01:00')), '12월 19일 09:05');
+    });
+
+    test('가장 나중에 먹은 때를 마지막으로 본다', () {
+      final d = AppData(
+        meds: const [pill],
+        rescues: [took(today, '08:00'), took(today, '11:00', id: 2), took('2026-12-20', '22:00', id: 3)],
+      );
+      expect(d.lastRescue(9), at(today, '11:00'));
+      expect(d.rescuesOn(today), hasLength(2));
+    });
+
+    test('세 번 먹을 양 이하로 남으면 곧 떨어진다', () {
+      Med left(int stock, {int dose = 10}) =>
+          Med(id: 9, kind: MedKind.asNeeded, name: '두통약', dose: dose, unit: '정', meal: '', stock: stock);
+      expect([left(30).rescueLow, left(0).rescueLow, left(15, dose: 5).rescueLow], everyElement(isTrue));
+      expect([left(40).rescueLow, left(20, dose: 5).rescueLow], everyElement(isFalse));
+    });
+
+    test('복용률, 도토리, 달력, 이어 모으기, 알림에 세지 않는다', () {
+      final daily = med(1, [Slot.morning]);
+      final logs = {
+        '2026-12-21': {(1, Slot.morning): tookIt},
+      };
+      final plain = AppData(meds: [daily], logs: logs);
+      final withRescue = AppData(
+        meds: [daily, pill],
+        logs: logs,
+        rescues: [took('2026-12-21', '10:00'), took('2026-12-20', '10:00', id: 2), took(today, '08:00', id: 3)],
+      );
+      for (final day in ['2026-12-20', '2026-12-21', today]) {
+        expect(withRescue.mark(day, today), plain.mark(day, today));
+        expect(withRescue.doses(day).length, plain.doses(day).length);
+      }
+      final a = withRescue.month(2026, 12, today), b = plain.month(2026, 12, today);
+      expect((a.total, a.taken, a.acorns), (b.total, b.taken, b.acorns));
+      expect(withRescue.streak(today), plain.streak(today));
+      expect(planAlarms(withRescue, at(today, '08:30')).length, planAlarms(plain, at(today, '08:30')).length);
+      // 비상약만 있으면 먹을 약도, 알림도, 표시도 없다. 온보딩도 다시 나오지 않는다.
+      const only = AppData(meds: [pill]);
+      expect(only.doses(today), isEmpty);
+      expect(planAlarms(only, at(today, '08:30')), isEmpty);
+      expect((only.mark(today, today), only.streak(today), only.needsOnboarding), (DayMark.none, 0, false));
+      expect(only.activeMeds, isEmpty);
+      expect(only.rescueMeds.single.name, '두통약');
+    });
+  });
+
   group('알림 계획', () {
     final now = at(today, '10:00'); // 화요일
     final base = AppData(

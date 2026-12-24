@@ -14,18 +14,22 @@ class MedsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final meds = StoreScope.of(context).data.activeMeds, s = Sz.of(context);
+    final data = StoreScope.of(context).data, s = Sz.of(context);
+    final meds = data.activeMeds, rescues = data.rescueMeds;
     return CapPage(
       title: '내 약통',
       below: '약이 떨어지기 전에 미리 알려 드려요',
       children: [
-        const SizedBox(height: 14),
+        // 비상약이 있을 때만 둘로 나눠 제목을 붙인다.
+        if (rescues.isEmpty) const SizedBox(height: 14) else const SectionTitle('평소 먹는 약'),
         if (meds.isEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Text('아직 담은 약이 없어요', style: ts(s.body, color: C.sub)),
           ),
         for (final m in meds) _MedCard(m, key: ValueKey(m.id)),
+        if (rescues.isNotEmpty) const SectionTitle('비상약', note: '필요할 때만'),
+        for (final m in rescues) _RescueCard(m, key: ValueKey(m.id)),
         const SizedBox(height: 4),
         Tap(
           onTap: () => MedForm.open(context),
@@ -115,6 +119,77 @@ class _MedCard extends StatelessWidget {
                   minHeight: 6,
                   borderRadius: BorderRadius.circular(3),
                   color: color,
+                  backgroundColor: C.line,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RescueCard extends StatelessWidget {
+  const _RescueCard(this.med, {super.key});
+  final Med med;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Sz.of(context), low = med.rescueLow;
+    final badge = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: C.orangeSoft, borderRadius: BorderRadius.circular(99)),
+      child: Text(
+        '곧 떨어져요',
+        style: ts(s.big ? 15 : 11, color: C.orange, weight: bold),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 11),
+      child: Tap(
+        onTap: () => MedForm.open(context, med),
+        child: SoftCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const KitBadge(),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(med.name, style: ts(s.name, weight: bold)),
+                        Text(
+                          '${med.doseText}${med.gap > 0 ? ' · ${med.gap}시간 간격' : ''}',
+                          style: ts(s.desc, color: C.sub),
+                        ),
+                        if (low && s.big) Padding(padding: const EdgeInsets.only(top: 4), child: badge),
+                      ],
+                    ),
+                  ),
+                  if (low && !s.big) badge,
+                  const Icon(Icons.chevron_right, color: C.faint),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('남은 약', style: ts(s.desc, color: C.sub)),
+                  ),
+                  Text(med.stockText, style: ts(s.desc, weight: bold)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ExcludeSemantics(
+                child: LinearProgressIndicator(
+                  value: med.stock / math.max(med.stock, 10 * amountScale),
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(3),
+                  color: low ? C.orange : C.violet,
                   backgroundColor: C.line,
                 ),
               ),

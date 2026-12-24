@@ -14,8 +14,13 @@ enum Slot {
   static const timedSlots = [morning, lunch, evening];
 }
 
-/// 1차 버전은 [daily]만 쓴다. 비상약은 나중에 [asNeeded]로 붙인다.
+/// [daily]는 평소 먹는 약, [asNeeded]는 아플 때만 먹는 비상약.
+/// 비상약은 먹는 때와 알림이 없고 복용률, 발자국, 도토리에 세지 않는다.
 enum MedKind { daily, asNeeded }
+
+/// 비상약을 다시 먹기까지의 간격(시간). 0은 없음. 사용자가 고르고, 앱은 알려 주기만 한다.
+const gapChoices = [0, 4, 6, 8, 24];
+const rescueReasons = ['두통', '생리통', '몸살·열', '콧물·재채기', '가려움', '기타'];
 
 const units = ['정', '캡슐', '포', '병'];
 
@@ -111,7 +116,8 @@ class Med {
     required this.unit,
     required this.meal,
     required this.stock,
-    required this.schedules,
+    this.schedules = const [],
+    this.gap = 0,
     this.endedOn,
   });
 
@@ -125,10 +131,17 @@ class Med {
   /// 날짜 오름차순.
   final List<Schedule> schedules;
 
+  /// 비상약을 다시 먹기까지의 간격(시간). 0이면 없음.
+  final int gap;
+
   /// 삭제한 날. 이날부터는 먹을 약에서 빠지고 그 전 기록은 남는다.
   final String? endedOn;
 
   bool get active => endedOn == null;
+  bool get rescue => kind == MedKind.asNeeded;
+
+  /// 비상약은 세 번 먹을 양 이하로 남으면 곧 떨어진다고 알린다.
+  bool get rescueLow => stock <= dose * 3;
   List<Slot> get slots => schedules.isEmpty ? const [] : schedules.last.slots;
 
   /// 먹는 요일(월 1 ~ 일 7)과 먹기 시작하는 날.
@@ -200,6 +213,36 @@ class DoseLog {
   final int used;
 }
 
+/// 비상약을 먹은 기록 하나. 약을 나중에 고치거나 지워도 먹은 때의 이름, 양, 단위가 그대로 남는다.
+class RescueLog {
+  const RescueLog({
+    required this.id,
+    required this.medId,
+    required this.at,
+    required this.name,
+    required this.dose,
+    required this.unit,
+    required this.used,
+    this.reason,
+  });
+  final int id, medId;
+  final DateTime at;
+  final String name, unit;
+
+  /// 10배 한 정수. [used]는 실제로 남은 양에서 뺀 만큼.
+  final int dose, used;
+  final String? reason;
+
+  String get day => dayKey(at);
+  String get time => clockText(at);
+}
+
+/// "2시간 10분"처럼. 1분이 안 되면 "1분".
+String spanText(Duration d) {
+  final m = d.inMinutes < 1 ? 1 : d.inMinutes;
+  return m < 60 ? '$m분' : '${m ~/ 60}시간${m % 60 == 0 ? '' : ' ${m % 60}분'}';
+}
+
 /// 어느 날 먹어야 하는 한 번.
 class Dose {
   const Dose(this.med, this.slot, this.log);
@@ -226,6 +269,7 @@ class AppData {
     this.meds = const [],
     this.logs = const {},
     this.snoozes = const {},
+    this.rescues = const [],
     this.times = defaultTimes,
     this.big = false,
     this.onboarded = false,
@@ -238,16 +282,58 @@ class AppData {
   final List<Med> meds;
   final Map<String, Map<(int, Slot), DoseLog>> logs;
   final Map<(String, Slot), Snooze> snoozes;
+
+  /// 비상약을 먹은 기록. 먹은 순서대로.
+  final List<RescueLog> rescues;
   final Map<Slot, TimeRange> times;
   final bool big, onboarded, askedExact, alarm, hideNames;
 
   /// 처음 켠 사람에게만 온보딩을 보여 준다. 이미 약이나 기록이 있으면 건너뛴다.
-  bool get needsOnboarding => !onboarded && meds.isEmpty && logs.isEmpty;
+  bool get needsOnboarding => !onboarded && meds.isEmpty && logs.isEmpty && rescues.isEmpty;
 
   List<Med> get activeMeds => [
     for (final m in meds)
       if (m.active && m.kind == MedKind.daily) m,
   ];
+
+  List<Med> get rescueMeds => [
+    for (final m in meds)
+      if (m.active && m.rescue) m,
+  ];
+
+  List<RescueLog> rescuesOn(String day) => [
+    for (final r in rescues)
+      if (r.day == day) r,
+  ];
+
+  /// 그 비상약을 마지막으로 먹은 때.
+  DateTime? lastRescue(int medId) {
+    DateTime? last;
+    for (final r in rescues) {
+      if (r.medId == medId && (last == null || r.at.isAfter(last))) last = r.at;
+    }
+    return last;
+  }
+
+  /// 정한 간격이 아직 지나지 않았으면 사실만 알린다. 먹어도 되는지는 판단하지 않는다.
+  String? gapNotice(Med m, DateTime now) {
+    final last = lastRescue(m.id);
+    if (m.gap <= 0 || last == null) return null;
+    final since = now.difference(last);
+    if (since.isNegative || since >= Duration(hours: m.gap)) return null;
+    return '마지막으로 먹은 지 ${spanText(since)} 됐어요. 정한 간격은 ${m.gap}시간이에요';
+  }
+
+  /// "오늘 14:20", "어제 23:50", "12월 20일 09:00".
+  String whenText(DateTime at, DateTime now) {
+    final day = dayKey(at), today = dayKey(now);
+    final date = day == today
+        ? '오늘'
+        : day == addDays(today, -1)
+        ? '어제'
+        : shortDate(day);
+    return '$date ${clockText(at)}';
+  }
 
   String slotText(Slot s) => s.timed ? times[s]!.text : '시간 자유';
 
@@ -301,7 +387,10 @@ class AppData {
   /// 먹을 약이 없는 날(쉬는 요일)은 끊지도 늘리지도 않는다.
   int streak(String today) {
     var n = mark(today, today) == DayMark.full ? 1 : 0;
-    final first = meds.fold<String?>(null, (a, m) => a == null || m.startDay.compareTo(a) < 0 ? m.startDay : a);
+    String? first; // 비상약은 시작하는 날이 없다
+    for (final m in meds) {
+      if (!m.rescue && (first == null || m.startDay.compareTo(first) < 0)) first = m.startDay;
+    }
     if (first == null) return n;
     for (var day = addDays(today, -1); day.compareTo(first) >= 0; day = addDays(day, -1)) {
       final m = mark(day, today);

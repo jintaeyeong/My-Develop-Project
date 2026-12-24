@@ -313,6 +313,61 @@ class PillBadge extends StatelessWidget {
   );
 }
 
+/// 비상약 표시: 손잡이 달린 상자에 더하기.
+class KitIcon extends StatelessWidget {
+  const KitIcon({super.key, this.color = C.violet, this.size = 20});
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _KitPainter(color));
+}
+
+class _KitPainter extends CustomPainter {
+  const _KitPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(3, 7, 18, 14), const Radius.circular(2)), p);
+    canvas.drawPath(
+      Path()
+        ..moveTo(8, 7)
+        ..lineTo(8, 5)
+        ..quadraticBezierTo(8, 3, 10, 3)
+        ..lineTo(14, 3)
+        ..quadraticBezierTo(16, 3, 16, 5)
+        ..lineTo(16, 7),
+      p,
+    );
+    canvas.drawLine(const Offset(12, 11), const Offset(12, 17), p);
+    canvas.drawLine(const Offset(9, 14), const Offset(15, 14), p);
+  }
+
+  @override
+  bool shouldRepaint(_KitPainter old) => old.color != color;
+}
+
+/// 비상약 줄 앞의 동그란 그림.
+class KitBadge extends StatelessWidget {
+  const KitBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 38,
+    height: 38,
+    decoration: const BoxDecoration(shape: BoxShape.circle, color: C.violetSoft),
+    child: const Center(child: KitIcon()),
+  );
+}
+
 class Paw extends StatelessWidget {
   const Paw({super.key, this.on = true, this.size = 20});
   final bool on;

@@ -126,6 +126,37 @@ class Store extends ChangeNotifier {
     await refresh();
   }
 
+  Future<void> saveRescueMed(
+    Med? old, {
+    required String name,
+    required int dose,
+    required String unit,
+    required int stock,
+    required int gap,
+  }) async {
+    await _repo.saveRescueMed(id: old?.id, name: name, dose: dose, unit: unit, stock: stock, gap: gap);
+    await refresh();
+  }
+
+  /// 비상약을 지금 먹었다고 적는다.
+  Future<Undo> takeRescue(Med m, String? reason) async {
+    final log = await _repo.addRescue(m.id, now(), reason);
+    await refresh();
+    return () async {
+      if (log != null) await _repo.removeRescue(log);
+      await refresh();
+    };
+  }
+
+  Future<Undo> cancelRescue(RescueLog log) async {
+    await _repo.removeRescue(log);
+    await refresh();
+    return () async {
+      await _repo.restoreRescue(log);
+      await refresh();
+    };
+  }
+
   Future<Undo> deleteMed(Med m) async {
     await _repo.endMed(m.id, today);
     await refresh();

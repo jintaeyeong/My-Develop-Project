@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'dose_row.dart';
 import 'med_form.dart';
 import 'model.dart';
+import 'rescue_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -19,7 +20,11 @@ class TodayPage extends StatelessWidget {
     final today = store.today, isToday = day == today;
     final date = '${shortDate(day)} ${weekdayOf(day)}요일';
 
-    if (data.activeMeds.isEmpty) return _Empty(date: '${shortDate(today)} ${weekdayOf(today)}요일');
+    // 비상약만 있어도 오늘 화면을 쓴다. 약이 하나도 없을 때만 빈 바구니.
+    if (data.activeMeds.isEmpty && data.rescueMeds.isEmpty && data.rescues.isEmpty) {
+      return _Empty(date: '${shortDate(today)} ${weekdayOf(today)}요일');
+    }
+    final rescues = data.rescuesOn(day);
 
     final doses = data.doses(day);
     final taken = doses.where((d) => d.taken).length;
@@ -47,6 +52,26 @@ class TodayPage extends StatelessWidget {
       title: date,
       actions: [
         Tap(
+          label: '비상약 기록하기',
+          onTap: () => showRescueSheet(context),
+          child: Container(
+            constraints: BoxConstraints(minHeight: s.big ? 38 : 34),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(color: C.violetSoft, borderRadius: BorderRadius.circular(99)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const KitIcon(size: 16),
+                const SizedBox(width: 5),
+                Text(
+                  '비상약',
+                  style: ts(s.big ? 16 : 13, color: C.violet, weight: bold),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Tap(
           label: '약 추가',
           onTap: () => MedForm.open(context),
           child: const CircleAvatar(
@@ -71,7 +96,11 @@ class TodayPage extends StatelessWidget {
                     future
                         ? '아직 오지 않은 날이에요'
                         : doses.isEmpty
-                        ? (isToday ? '오늘은 드실 약이 없어요' : '드실 약이 없는 날이에요')
+                        ? (data.activeMeds.isEmpty
+                              ? '평소 먹는 약은 없어요'
+                              : isToday
+                              ? '오늘은 드실 약이 없어요'
+                              : '드실 약이 없는 날이에요')
                         : full
                         ? '도토리 1개를 얻었어요!'
                         : '${isToday ? '오늘' : '이날'} $taken / ${doses.length}번 먹었어요',
@@ -91,6 +120,10 @@ class TodayPage extends StatelessWidget {
       children: [
         const SizedBox(height: 14),
         _Week(day: day, onDay: onDay),
+        if (rescues.isNotEmpty) ...[
+          SectionTitle('${isToday ? '오늘' : '이날'} 먹은 비상약', note: '발자국에는 안 세요'),
+          for (final r in rescues) RescueRow(r, key: ValueKey(('rescue', r.id))),
+        ],
         if (!future)
           for (final g in sorted) ...[
             SectionTitle(g.slot.label, note: '${data.slotText(g.slot)}${g.slot == next ? ' · 다음 복용' : ''}'),
