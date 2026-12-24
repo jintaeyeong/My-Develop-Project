@@ -13,8 +13,9 @@ enum LockChange { done, cancelled, noDeviceLock }
 
 /// 화면이 보는 상태. 바꿀 때마다 저장하고, 다시 읽고, 알림을 맞춘다.
 class Store extends ChangeNotifier {
-  Store(this._repo, this.alarms, this.data, {DateTime Function()? clock, this.locker = const NoLock()})
-    : now = clock ?? DateTime.now;
+  Store(this._repo, this.alarms, AppData data, {DateTime Function()? clock, this.locker = const NoLock()})
+    : now = clock ?? DateTime.now,
+      data = data.on(dayKey((clock ?? DateTime.now)()), (clock ?? DateTime.now)());
 
   static Future<Store> open(
     Repo repo,
@@ -36,9 +37,16 @@ class Store extends ChangeNotifier {
   String get today => dayKey(now());
 
   Future<void> refresh() async {
-    data = await _repo.load();
+    data = (await _repo.load()).on(today, now());
     notifyListeners();
     unawaited(_syncAlarms());
+  }
+
+  /// 시간이 흘러 날이 바뀌었거나 어느 때의 시간대가 끝났으면 다시 계산한다(언제까지 먹을 수 있는지가 달라진다).
+  void tick() {
+    final at = now(), was = data.now;
+    if (was != null && dayKey(at) == dayKey(was) && data.passedAt(at).length == data.passedAt(was).length) return;
+    unawaited(refresh());
   }
 
   Future<void> _syncAlarms() async {
@@ -159,6 +167,7 @@ class Store extends ChangeNotifier {
     Med? old, {
     MedKind kind = MedKind.daily,
     String place = '',
+    bool finite = false,
     required String name,
     required int dose,
     required String unit,
@@ -169,11 +178,15 @@ class Store extends ChangeNotifier {
     String? start,
     bool fillPast = false,
   }) async {
+    // 다 먹은 뒤 쉬었던 기간은 먹을 약이 없던 날로 남긴다.
+    final rested = old == null ? null : _restedSchedules(old);
+    if (rested != null) old = old!.withSchedules(rested);
     final schedules = plannedSchedules(old, slots, days, start);
     final (id, filled) = await _repo.saveDailyMed(
       id: old?.id,
       kind: kind,
       place: place,
+      finite: finite,
       name: name,
       dose: dose,
       unit: unit,
@@ -228,12 +241,38 @@ class Store extends ChangeNotifier {
 
   /// 약 채우기: 새로 받은 양을 더한다. 되돌리면 채운 양만 뺀다(그사이 먹은 것은 그대로).
   Future<Undo> refill(Med m, int amount) async {
-    await _repo.addStock(m.id, amount);
+    // 남은 약까지만 먹는 약을 다 먹은 뒤에 채우면 오늘부터 다시 시작한다. 그 사이는 세지 않는다.
+    final rested = _restedSchedules(m);
+    final asked = data.doneAsked;
+    await _repo.addStock(m.id, amount, schedules: rested);
+    if (asked.contains(m.id)) await _repo.setDoneAsked({...asked}..remove(m.id));
     await refresh();
     return () async {
-      await _repo.addStock(m.id, -amount);
+      await _repo.addStock(m.id, -amount, schedules: rested == null ? null : m.schedules);
+      await _repo.setDoneAsked(asked);
       await refresh();
     };
+  }
+
+  /// 남은 약까지만 먹는 약을 다 먹고 날이 지났으면, 마지막으로 먹은 날부터 어제까지를 먹을 약이 없는
+  /// 날로 비워 둔 이력을 돌려준다. 그럴 일이 없으면 null.
+  List<Schedule>? _restedSchedules(Med m) {
+    if (!m.finite || !m.out || m.rescue || !m.active || m.schedules.isEmpty) return null;
+    final from = data.pastUse(m).lastDose?.$1 ?? m.startDay;
+    if (from.compareTo(today) >= 0) return null;
+    return [
+      for (final s in m.schedules)
+        if (s.from.compareTo(from) < 0) s,
+      Schedule(from, const [], days: m.days),
+      Schedule(today, m.slots, days: m.days),
+    ];
+  }
+
+  /// 다 먹었다는 안내를 한 번 했다고 적어 둔다.
+  Future<void> markDoneAsked(int id) async {
+    if (data.doneAsked.contains(id)) return;
+    await _repo.setDoneAsked({...data.doneAsked, id});
+    await refresh();
   }
 
   /// 그만 먹기: 지난 약으로 옮긴다. 알림은 멈추고 기록은 남는다.
@@ -270,6 +309,7 @@ class Store extends ChangeNotifier {
     required List<int> days,
     required int gap,
     String place = '',
+    bool finite = false,
   }) async {
     if (old.rescue) {
       await _repo.saveRescueMed(
@@ -287,6 +327,7 @@ class Store extends ChangeNotifier {
         id: old.id,
         kind: kind,
         place: place,
+        finite: finite,
         name: name,
         dose: dose,
         unit: unit,
@@ -315,6 +356,7 @@ class Store extends ChangeNotifier {
     String? start,
     int gap = 0,
     String place = '',
+    bool finite = false,
   }) async {
     final rescue = kind == MedKind.asNeeded;
     // 지난 날부터 시작하게 하면 기록 없는 날이 놓침으로 생기므로, 빨라도 오늘부터다.
@@ -330,6 +372,7 @@ class Store extends ChangeNotifier {
       stock: stock,
       gap: rescue ? gap : 0,
       place: place,
+      finite: !rescue && finite,
       schedules: rescue ? const [] : [Schedule(from, slots, days: days)],
     );
     await refresh();

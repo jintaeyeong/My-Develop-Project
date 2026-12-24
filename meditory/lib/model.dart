@@ -101,6 +101,11 @@ class TimeRange {
   bool get valid => start.compareTo(end) < 0;
   String get text => '$start~$end';
 
+  DateTime endOn(String day) {
+    final d = dayDate(day);
+    return DateTime(d.year, d.month, d.day, int.parse(end.substring(0, 2)), int.parse(end.substring(3)));
+  }
+
   DateTime startOn(String day) {
     final d = dayDate(day);
     return DateTime(d.year, d.month, d.day, int.parse(start.substring(0, 2)), int.parse(start.substring(3)));
@@ -159,6 +164,7 @@ class Med {
     this.schedules = const [],
     this.gap = 0,
     this.place = '',
+    this.finite = false,
     this.endedOn,
   });
 
@@ -178,18 +184,25 @@ class Med {
   /// 처방받은 곳(선택). 약 등록·수정과 지난 약 상세에서만 보인다.
   final String place;
 
+  /// 남은 약까지만 먹는 약(감기약처럼 받은 만큼만 먹고 끝난다). 약이 떨어지는 때까지만 먹을 약에 나온다.
+  final bool finite;
+
   /// 그만 먹기로 한 날(지난 약으로 옮긴 날). 이날부터는 먹을 약에서 빠지고 그 전 기록은 남는다.
   final String? endedOn;
 
-  Med withStock(int stock) => Med(
+  Med withStock(int stock) => _copy(stock: stock);
+  Med withSchedules(List<Schedule> schedules) => _copy(schedules: schedules);
+
+  Med _copy({int? stock, List<Schedule>? schedules}) => Med(
     id: id,
     kind: kind,
     name: name,
     dose: dose,
     unit: unit,
     meal: meal,
-    stock: stock,
-    schedules: schedules,
+    stock: stock ?? this.stock,
+    schedules: schedules ?? this.schedules,
+    finite: finite,
     gap: gap,
     place: place,
     endedOn: endedOn,
@@ -231,7 +244,7 @@ class Med {
   Supply supply(String today, {List<Slot>? leftToday}) {
     if (dose <= 0 || slots.isEmpty || days.isEmpty) return const Supply(null, 0);
     var left = stock ~/ dose; // 먹을 수 있는 횟수
-    var doseDays = 0;
+    var doseDays = 0, partial = false;
     String? last;
     Slot? lastSlot;
     for (var i = 0; i < Supply.maxDays && left > 0; i++) {
@@ -242,8 +255,10 @@ class Med {
       if (left < need.length) {
         // 이날 것을 다 채우지 못한다. 어느 때까지 되는지 적는다.
         lastSlot = need[left - 1];
+        partial = true;
         left = 0;
       } else {
+        lastSlot = need.last;
         left -= need.length;
         doseDays++;
       }
@@ -253,6 +268,8 @@ class Med {
       last == null ? 0 : dayDate(last).difference(dayDate(today)).inDays + 1,
       doseDays: doseDays,
       lastSlot: lastSlot,
+      partial: partial,
+      multi: slots.length > 1,
       enough: left > 0,
     );
   }
@@ -262,15 +279,29 @@ String daysText(List<int> days) => days.length == 7 ? '매일' : [for (final d i
 
 /// 약이 언제까지 남는지. [days]는 오늘부터 [lastDay]까지 달력의 날 수(오늘 포함).
 class Supply {
-  const Supply(this.lastDay, this.days, {this.doseDays = 0, this.lastSlot, this.enough = false});
+  const Supply(
+    this.lastDay,
+    this.days, {
+    this.doseDays = 0,
+    this.lastSlot,
+    this.partial = false,
+    this.multi = false,
+    this.enough = false,
+  });
   final String? lastDay;
   final int days;
 
   /// 하루치를 다 먹을 수 있는 날의 수. 약을 먹는 날만 센다(월·수·금 약이면 그 요일만).
   final int doseDays;
 
-  /// 마지막 날에 하루치를 다 못 채울 때, 먹을 수 있는 마지막 때.
+  /// 먹을 수 있는 마지막 때([lastDay]의).
   final Slot? lastSlot;
+
+  /// 마지막 날에 하루치를 다 채우지 못한다.
+  final bool partial;
+
+  /// 하루에 여러 번 먹는 약. 마지막 때를 늘 적어 비교하기 쉽게 한다.
+  final bool multi;
 
   /// [maxDays] 넘게 남았다.
   final bool enough;
@@ -289,11 +320,15 @@ class Supply {
   bool get low => !enough && days <= 5;
 
   /// 약국 봉투처럼 "12월 25일까지 먹을 수 있어요 (2일분)".
-  String get text {
+  /// 약국 봉투처럼 "12월 25일까지 먹을 수 있어요 (2일분)". 하루 여러 번 먹는 약은 마지막 때도 적는다.
+  String get text => textFor(finite: false);
+
+  /// 남은 약까지만 먹는 약은 "1월 3일 저녁까지 먹고 끝나요 (10일분)".
+  String textFor({required bool finite}) {
     if (lastDay == null) return '남은 약이 모자라요';
     if (enough) return '2년 넘게 남았어요';
-    if (lastSlot != null) return '${shortDate(lastDay!)} ${lastSlot!.label}까지 먹을 수 있어요';
-    return '${shortDate(lastDay!)}까지 먹을 수 있어요 ($doseDays일분)';
+    final until = '${shortDate(lastDay!)}${(partial || multi) && lastSlot != null ? ' ${lastSlot!.label}' : ''}까지';
+    return '$until ${finite ? '먹고 끝나요' : '먹을 수 있어요'}${partial ? '' : ' ($doseDays일분)'}';
   }
 }
 
@@ -372,7 +407,47 @@ class AppData {
     this.alarm = true,
     this.hideNames = false,
     this.appLock = false,
+    this.doneAsked = const {},
+    this.today,
+    this.now,
   });
+
+  /// 오늘 날짜를 알려 준 사본. 남은 약까지만 먹는 약이 어느 날까지 나오는지는 오늘을 알아야 계산할 수 있다.
+  /// [now]도 주면, 시간대가 끝난 오늘의 때는 넘긴 것으로 보고 언제까지 먹을 수 있는지를 뒤로 민다.
+  AppData on(String today, [DateTime? now]) => AppData(
+    meds: meds,
+    logs: logs,
+    snoozes: snoozes,
+    rescues: rescues,
+    times: times,
+    big: big,
+    onboarded: onboarded,
+    askedExact: askedExact,
+    alarm: alarm,
+    hideNames: hideNames,
+    appLock: appLock,
+    doneAsked: doneAsked,
+    today: today,
+    now: now,
+  );
+
+  /// 지금 시각(모르면 null: 오늘의 때는 모두 아직 먹을 수 있는 것으로 센다).
+  final DateTime? now;
+
+  /// [at]에 이미 시간대가 끝난 때. "편할 때"는 하루가 끝나야 지난 것이다.
+  Set<Slot> passedAt(DateTime at) => {
+    for (final s in Slot.timedSlots)
+      if (!times[s]!.endOn(dayKey(at)).isAfter(at)) s,
+  };
+
+  /// 오늘 그 때의 시간대가 이미 끝났는지.
+  bool passed(Slot s) => now != null && passedAt(now!).contains(s);
+
+  /// 오늘(모르면 null: 남은 약까지만 먹는 약도 계속 먹는 약처럼 센다).
+  final String? today;
+
+  /// 다 먹었다고 이미 안내한 약. 같은 안내를 되풀이하지 않는다.
+  final Set<int> doneAsked;
 
   /// 그만 먹는 약(지난 약)도 들어 있다(지난 기록 때문에).
   final List<Med> meds;
@@ -419,16 +494,22 @@ class AppData {
     }
     var count = 0;
     DateTime? first, last;
+    (String, Slot)? lastDose;
     for (final MapEntry(key: day, value: byDose) in logs.entries) {
-      for (final MapEntry(key: (id, _), value: log) in byDose.entries) {
+      for (final MapEntry(key: (id, slot), value: log) in byDose.entries) {
         if (id != m.id || !log.taken) continue;
         count++;
         final at = onDay(day, log.time);
         if (first == null || at.isBefore(first)) first = at;
         if (last == null || at.isAfter(last)) last = at;
+        if (lastDose == null ||
+            day.compareTo(lastDose.$1) > 0 ||
+            (day == lastDose.$1 && slot.index > lastDose.$2.index)) {
+          lastDose = (day, slot);
+        }
       }
     }
-    return PastUse(count: count, first: first, last: last);
+    return PastUse(count: count, first: first, last: last, lastDose: lastDose);
   }
 
   /// 때맞춰 먹는 것 모두: 평소 먹는 약과 영양제.
@@ -499,7 +580,7 @@ class AppData {
         // 같은 때 안에서는 약을 먼저, 영양제를 나중에 둔다.
         for (final m in [...meds.where((m) => !m.supplement), ...meds.where((m) => m.supplement)])
           // 먹는 때나 시작하는 날을 바꾸거나 약을 지워도, 이미 남긴 기록(먹음, 건너뜀)은 그대로 보이고 센다.
-          if (m.slotsOn(day).contains(s) || dayLogs[(m.id, s)] != null) Dose(m, s, dayLogs[(m.id, s)]),
+          if (dayLogs[(m.id, s)] != null || _due(m, day, s)) Dose(m, s, dayLogs[(m.id, s)]),
     ];
   }
 
@@ -562,11 +643,33 @@ class AppData {
 
   Supply supply(Med m, String today) => m.supply(
     today,
+    // 오늘 아직 먹지도 건너뛰지도 않았고, 시간대도 끝나지 않은 때. 건너뛰거나 때를 넘기면 그만큼 뒤로 밀린다.
     leftToday: [
-      for (final d in doses(today))
-        if (d.med.id == m.id && d.pending && m.slotsOn(today).contains(d.slot)) d.slot,
+      for (final s in m.slotsOn(today))
+        if (logs[today]?[(m.id, s)] == null && !(now != null && dayKey(now!) == today && passed(s))) s,
     ],
   );
+
+  /// 기록이 없는 [day]의 [s]에 그 약을 먹을 차례인지.
+  /// 남은 약까지만 먹는 약은 남은 양으로 그때그때 계산한다: 오늘부터는 약이 떨어지는 때까지만 나오고,
+  /// 다 떨어진 뒤에 지나간 날들은 먹을 약이 없던 날이다(놓침으로 세지 않는다).
+  bool _due(Med m, String day, Slot s) {
+    if (!m.slotsOn(day).contains(s)) return false;
+    final now = today;
+    if (now == null || !m.finite) return true;
+    if (day.compareTo(now) >= 0) return supply(m, now).covers(day, s);
+    if (!m.out) return true; // 약이 남아 있었는데 안 먹은 것
+    final last = pastUse(m).lastDose;
+    if (last == null) return false;
+    final c = day.compareTo(last.$1);
+    return c < 0 || (c == 0 && s.index < last.$2.index);
+  }
+
+  /// 남은 약까지만 먹는 약 가운데 다 먹은 것(약통에 아직 있는 것).
+  List<Med> get finishedMeds => [
+    for (final m in activeMeds)
+      if (m.finite && m.out) m,
+  ];
 
   /// 약 [id]가 [day]에 이미 먹었거나 건너뛴 때.
   Set<Slot> settledSlots(int id, String day) => {
@@ -576,7 +679,10 @@ class AppData {
 }
 
 class PastUse {
-  const PastUse({required this.count, this.first, this.last, this.reasons = const []});
+  const PastUse({required this.count, this.first, this.last, this.reasons = const [], this.lastDose});
+
+  /// 먹은 것 가운데 가장 늦은 날의 가장 늦은 때.
+  final (String, Slot)? lastDose;
   final int count;
   final DateTime? first, last;
   final List<String> reasons;

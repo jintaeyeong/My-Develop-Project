@@ -98,6 +98,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   void _checkDay() {
+    _store.tick();
     if (_store.today == _today) return;
     _today = _store.today;
     setState(() => _day = null);

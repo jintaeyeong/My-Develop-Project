@@ -716,6 +716,87 @@ void main() {
     });
   });
 
+  group('넘긴 만큼 언제까지 먹을 수 있는지가 뒤로 간다', () {
+    late DateTime now;
+    Future<Store> open({List<Slot> slots = Slot.timedSlots, num stock = 8}) async {
+      final s = await Store.open(await memoryRepo(), FakeAlarms(), clock: () => now);
+      await s.saveMed(null, name: '감기약', dose: 10, unit: '포', meal: '식후', stock: (stock * 10).round(), slots: slots);
+      return s;
+    }
+
+    String until(Store s) => s.data.supply(s.data.meds.single, s.today).text;
+    Dose dose(Store s, String day, Slot slot) => s.data.doses(day).firstWhere((d) => d.slot == slot);
+
+    test('하루 3번 8포: 건너뛰면 바로 한 번만큼 뒤로, 취소하면 다시 앞으로', () async {
+      now = at(today, '08:00');
+      final s = await open();
+      expect(until(s), '12월 24일 점심까지 먹을 수 있어요'); // 3 + 3 + 2
+      final undo = await s.skip(today, dose(s, today, Slot.morning));
+      expect(until(s), '12월 24일 저녁까지 먹을 수 있어요 (3일분)'); // 2 + 3 + 3
+      await undo();
+      expect(until(s), '12월 24일 점심까지 먹을 수 있어요');
+    });
+
+    test('아무것도 안 눌러도 그 때의 시간대가 끝나면 넘긴 것으로 본다. 늦게 먹으면 다시 앞으로', () async {
+      now = at(today, '11:59');
+      final s = await open();
+      expect(until(s), '12월 24일 점심까지 먹을 수 있어요');
+      // 아침 시간대(09:00~12:00)가 끝났다. 앱을 켜 둔 채 시간이 지나도 새로 계산된다.
+      now = at(today, '12:00');
+      s.tick();
+      await pumpEventQueue();
+      expect(until(s), '12월 24일 저녁까지 먹을 수 있어요 (3일분)');
+      // 지난 때의 줄은 오늘 안에는 그대로 보이고 누를 수 있다.
+      expect(dose(s, today, Slot.morning).pending, isTrue);
+      // 늦게 먹으면 남은 양이 줄고 날짜는 다시 앞으로 온다.
+      await s.take(today, dose(s, today, Slot.morning));
+      expect((s.data.meds.single.stock, until(s)), (70, '12월 24일 점심까지 먹을 수 있어요'));
+      // 점심, 저녁 시간대도 지나면 그만큼 더 뒤로.
+      now = at(today, '21:00');
+      s.tick();
+      await pumpEventQueue();
+      expect(until(s), '12월 25일 아침까지 먹을 수 있어요'); // 내일부터 3 + 3 + 1
+      // 사용자가 시간대를 바꾸면 바꾼 시간으로 본다.
+      await s.setTime(Slot.evening, const TimeRange('18:00', '22:00'));
+      expect(until(s), '12월 24일 저녁까지 먹을 수 있어요 (3일분)'); // 오늘 저녁 + 3 + 3
+    });
+
+    test('자정이 지나면 어제 안 먹은 것은 세지 않고, 지난 날을 나중에 체크하면 앞으로 온다', () async {
+      now = at(today, '08:00');
+      final s = await open();
+      now = at('2026-12-23', '00:05');
+      s.tick();
+      await pumpEventQueue();
+      expect(until(s), '12월 25일 점심까지 먹을 수 있어요'); // 23일부터 3 + 3 + 2
+      await s.take(today, dose(s, today, Slot.morning), time: '09:00');
+      expect(until(s), '12월 25일 아침까지 먹을 수 있어요');
+      // 놓침 표시 기준은 그대로다: 어제는 3번 가운데 1번만 먹었다.
+      expect(s.data.mark(today, s.today), DayMark.missed);
+    });
+
+    test('"편할 때"는 하루가 끝나야 넘긴 것으로 본다', () async {
+      now = at(today, '08:00');
+      final s = await open(slots: [Slot.anytime], stock: 2);
+      expect(until(s), '12월 23일까지 먹을 수 있어요 (2일분)');
+      now = at(today, '23:50');
+      s.tick();
+      await pumpEventQueue();
+      expect(until(s), '12월 23일까지 먹을 수 있어요 (2일분)');
+      now = at('2026-12-23', '00:01');
+      s.tick();
+      await pumpEventQueue();
+      expect(until(s), '12월 24일까지 먹을 수 있어요 (2일분)');
+    });
+
+    test('앞날 목록과 모자람 표시도 같은 계산을 쓴다', () async {
+      now = at(today, '12:30'); // 아침은 지났다
+      final s = await open(stock: 4);
+      final supply = s.data.supply(s.data.meds.single, today);
+      expect(supply.text, '12월 23일 점심까지 먹을 수 있어요'); // 오늘 점심·저녁 + 내일 아침·점심
+      expect((supply.covers('2026-12-23', Slot.lunch), supply.covers('2026-12-23', Slot.evening)), (true, false));
+    });
+  });
+
   group('약 채우기', () {
     test('0개에서 채우면 같은 약을 그대로 이어서 쓴다. 지난 기록과 먹는 때는 그대로', () async {
       var now = at(today, '09:12');

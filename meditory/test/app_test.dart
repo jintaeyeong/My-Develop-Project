@@ -1938,7 +1938,7 @@ void main() {
       await tap(find.text('복용').first);
       await tester.pump(const Duration(seconds: 6));
       await tester.pumpAndSettle();
-      const text = '12월 23일까지 먹을 수 있어요 (2일분)';
+      const text = '12월 23일 저녁까지 먹을 수 있어요 (2일분)';
       await tap(find.text('약통'));
       expect(find.text(text), findsOneWidget);
       whole(text);
@@ -1985,13 +1985,13 @@ void main() {
       shows('1정', '12월 23일까지 먹을 수 있어요 (2일분)');
       // 먹는 때: 하루 2번이 되면 하루 2정, 오늘 하루치.
       await tap(find.text('저녁'));
-      shows('2정', '12월 22일까지 먹을 수 있어요 (1일분)');
+      shows('2정', '12월 22일 저녁까지 먹을 수 있어요 (1일분)');
       // 남은 양.
       await typeStock(tester, '3');
       shows('2정', '12월 23일 아침까지 먹을 수 있어요');
       // 먹는 양: 반 알씩 하루 2번 = 하루 1정, 3정이면 3일분.
       await tap(find.bySemanticsLabel('줄이기'));
-      shows('1정', '12월 24일까지 먹을 수 있어요 (3일분)');
+      shows('1정', '12월 24일 저녁까지 먹을 수 있어요 (3일분)');
       await tap(find.text('저녁'));
       shows('반 알', '12월 27일까지 먹을 수 있어요 (6일분)');
       // 요일: 일요일을 빼면 먹는 날은 그대로 6일, 끝나는 날이 하루 밀린다.
@@ -2006,7 +2006,7 @@ void main() {
       await tester.enterText(find.byType(TextField).at(1), '7.5');
       await tester.pump();
       await typeStock(tester, '30');
-      shows('15mL', '12월 23일까지 먹을 수 있어요 (2일분)');
+      shows('15mL', '12월 23일 저녁까지 먹을 수 있어요 (2일분)');
     });
   }
 
@@ -2135,7 +2135,7 @@ void main() {
       await typeNew(tester, '120.5');
       expect(find.text('15mL + 120.5mL = 135.5mL'), findsOneWidget);
       // 고치는 중인 먹는 때(하루 2번)로 계산한다: 135.5 / 7.5 = 18번 → 9일분.
-      expect(find.text('12월 30일까지 먹을 수 있어요 (9일분)'), findsNWidgets(1));
+      expect(find.text('12월 30일 저녁까지 먹을 수 있어요 (9일분)'), findsNWidgets(1));
       await tester.tap(find.text('채우기').last);
       await tester.pumpAndSettle();
       final stock = find.descendant(of: find.byKey(const Key('stock')), matching: find.byType(TextField));
@@ -2993,6 +2993,32 @@ void main() {
       expect(find.text(note), findsNothing);
     });
   }
+
+  testWidgets('오후에 새 약을 담으면 이미 지난 아침은 세지 않는다. 약통 카드도 같은 말을 한다', (tester) async {
+    final store = await start(tester, names: [], clock: () => at(today, '16:00'));
+    await tester.tap(find.text('+ 첫 약 담기'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '감기약');
+    await tester.tap(find.text('아침'));
+    await tester.tap(find.text('저녁'));
+    await typeStock(tester, '3');
+    // 오늘 저녁, 내일 아침·저녁.
+    const text = '12월 23일 저녁까지 먹을 수 있어요 (2일분)';
+    expect(find.text(text), findsOneWidget);
+    await tester.tap(find.text('저장하기'));
+    await tester.pumpAndSettle();
+    await done(tester);
+    if (find.text('나중에 할게요').evaluate().isNotEmpty) {
+      await tester.tap(find.text('나중에 할게요'));
+      await tester.pumpAndSettle();
+    }
+    // 오늘 목록에는 지난 아침 줄도 지금처럼 보인다(늦게라도 누를 수 있게).
+    expect(find.bySemanticsLabel('감기약 복용'), findsNWidgets(2));
+    expect(store.data.doses(today), hasLength(2));
+    await tester.tap(find.text('약통'));
+    await tester.pumpAndSettle();
+    expect(find.text(text), findsOneWidget);
+  });
 
   group('설정의 약 시간 알림', () {
     Future<Store> open(WidgetTester tester, {bool alarm = true, bool allowed = true, bool exact = true}) async {

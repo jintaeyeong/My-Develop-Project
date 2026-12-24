@@ -79,6 +79,8 @@ const _weeksAhead = 8;
 /// 먹는 요일이 아닌 날은 먹을 약이 없으니 알림도 없다.
 List<PlannedAlarm> planAlarms(AppData data, DateTime now) {
   if (!data.alarm) return const [];
+  // 남은 약까지만 먹는 약이 언제까지 나오는지는 오늘을 알아야 계산된다.
+  data = data.on(dayKey(now), now);
   PlannedAlarm? make(String day, Slot slot, DateTime at, {bool snoozed = false, bool weekly = false}) {
     final pending = data.pendingDoses(day, slot);
     if (pending.isEmpty || !at.isAfter(now)) return null;
@@ -106,7 +108,10 @@ List<PlannedAlarm> planAlarms(AppData data, DateTime now) {
       if (!range.startOn(day).isAfter(now)) day = addDays(day, 7);
       final touched = data.logs[day]?.keys.any((k) => k.$2 == slot) ?? false;
       // 아직 시작하지 않은 약이 있는 시간대는 주마다 먹을 약이 달라지니 반복으로 둘 수 없다.
-      final changing = data.activeMeds.any((m) => m.startDay.compareTo(today) > 0 && m.slots.contains(slot));
+      // 남은 약까지만 먹는 약도 끝나는 날이 있으니 마찬가지다.
+      final changing = data.activeMeds.any(
+        (m) => (m.finite || m.startDay.compareTo(today) > 0) && m.slots.contains(slot),
+      );
       if (!touched && !changing) {
         plan.add(make(day, slot, range.startOn(day), weekly: true));
         continue;
@@ -300,7 +305,7 @@ void listenForChanges(void Function() onChanged) {
 Future<void> applyAlarmAction(Repo repo, String? action, AlarmTarget t, DateTime now) async {
   switch (action) {
     case actionTakeAll:
-      final data = await repo.load();
+      final data = (await repo.load()).on(dayKey(now), now);
       await repo.takeAll(t.day, data.pendingDoses(t.day, t.slot), logTime(data, t.day, t.slot, now));
     case actionSnooze:
       await repo.snooze(t.day, t.slot, now);

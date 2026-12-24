@@ -16,7 +16,7 @@ class Repo {
     final db = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'meditory.db'),
       options: OpenDatabaseOptions(
-        version: 5,
+        version: 6,
         // 뒤에서 도는 쪽이 닫아도 앱의 연결이 끊기지 않게 따로 연다.
         singleInstance: !background,
         onCreate: (db, _) async {
@@ -24,7 +24,7 @@ class Repo {
 CREATE TABLE meds(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, dose INTEGER NOT NULL,
   unit TEXT NOT NULL, meal TEXT NOT NULL, stock INTEGER NOT NULL, ended_on TEXT, gap INTEGER NOT NULL DEFAULT 0,
-  place TEXT NOT NULL DEFAULT '')''');
+  place TEXT NOT NULL DEFAULT '', finite INTEGER NOT NULL DEFAULT 0)''');
           await db.execute('''
 CREATE TABLE schedules(
   med_id INTEGER NOT NULL, from_day TEXT NOT NULL, slots TEXT NOT NULL,
@@ -57,6 +57,10 @@ CREATE TABLE snoozes(
           if (from < 5) {
             // 처방받은 곳(선택). 전에 담은 약은 비어 있다.
             await db.execute("ALTER TABLE meds ADD COLUMN place TEXT NOT NULL DEFAULT ''");
+          }
+          if (from < 6) {
+            // 남은 약까지만 먹는 약. 전에 담은 약은 모두 계속 먹는 약이다.
+            await db.execute('ALTER TABLE meds ADD COLUMN finite INTEGER NOT NULL DEFAULT 0');
           }
         },
       ),
@@ -104,6 +108,7 @@ CREATE TABLE rescue_logs(
           endedOn: r['ended_on'] as String?,
           gap: r['gap'] as int,
           place: r['place'] as String,
+          finite: r['finite'] == 1,
           schedules: schedules[r['id']] ?? const [],
         ),
     ];
@@ -137,6 +142,7 @@ CREATE TABLE rescue_logs(
       alarm: s['alarm'] != '0',
       hideNames: s['hideNames'] == '1',
       appLock: s['appLock'] == '1',
+      doneAsked: {for (final x in (s['doneAsked'] ?? '').split(',')) ?int.tryParse(x)},
     );
   });
 
@@ -200,8 +206,23 @@ CREATE TABLE rescue_logs(
   });
 
   /// 약 채우기: 남은 양에 [amount]를 더한다. 음수면 그만큼 뺀다(되돌리기). 0 아래로는 내려가지 않는다.
-  Future<void> addStock(int medId, int amount) =>
-      _db.rawUpdate('UPDATE meds SET stock = MAX(stock + ?, 0) WHERE id = ?', [amount, medId]);
+  /// [schedules]를 주면 먹는 때의 이력도 함께 바꾼다(다 먹은 뒤 쉬었던 기간을 비워 둘 때).
+  Future<void> addStock(int medId, int amount, {List<Schedule>? schedules}) => _db.transaction((t) async {
+    await t.rawUpdate('UPDATE meds SET stock = MAX(stock + ?, 0) WHERE id = ?', [amount, medId]);
+    if (schedules == null) return;
+    await t.delete('schedules', where: 'med_id = ?', whereArgs: [medId]);
+    for (final s in schedules) {
+      await t.insert('schedules', {
+        'med_id': medId,
+        'from_day': s.from,
+        'slots': _joinSlots(s.slots),
+        'days': _joinDays(s.days),
+      });
+    }
+  });
+
+  /// 다 먹었다고 이미 안내한 약들.
+  Future<void> setDoneAsked(Set<int> ids) => _setting(_db, 'doneAsked', ids.join(','));
 
   Future<void> setFlag(String key, bool on) => _setting(_db, key, on ? '1' : '0');
   Future<void> setTime(Slot slot, TimeRange r) {
@@ -222,6 +243,7 @@ CREATE TABLE rescue_logs(
     int? id,
     MedKind kind = MedKind.daily,
     String place = '',
+    bool finite = false,
     required String name,
     required int dose,
     required String unit,
@@ -239,6 +261,7 @@ CREATE TABLE rescue_logs(
       'unit': unit,
       'meal': meal,
       'place': place,
+      'finite': finite ? 1 : 0,
       'stock': ?stock,
       // 지난 약을 다시 먹는다.
       if (revive) 'ended_on': null,
@@ -330,6 +353,7 @@ CREATE TABLE rescue_logs(
     required int stock,
     required int gap,
     String place = '',
+    bool finite = false,
     required List<Schedule> schedules,
   }) => _db.transaction((t) async {
     await t.update('meds', {'ended_on': day, 'stock': 0}, where: 'id = ?', whereArgs: [oldId]);
@@ -342,6 +366,7 @@ CREATE TABLE rescue_logs(
       'stock': stock,
       'gap': gap,
       'place': place,
+      'finite': finite ? 1 : 0,
     });
     for (final s in schedules) {
       await t.insert('schedules', {

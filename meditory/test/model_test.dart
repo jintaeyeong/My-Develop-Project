@@ -111,7 +111,7 @@ void main() {
       final small = med(1, [Slot.morning], stock: 2).supply(today);
       expect((small.lastDay, small.doseDays, small.text), ('2026-12-23', 2, '12월 23일까지 먹을 수 있어요 (2일분)'));
       final two = med(1, [Slot.morning, Slot.evening], stock: 10).supply(today);
-      expect((two.lastDay, two.days, two.low, two.text), ('2026-12-26', 5, true, '12월 26일까지 먹을 수 있어요 (5일분)'));
+      expect((two.lastDay, two.days, two.low, two.text), ('2026-12-26', 5, true, '12월 26일 저녁까지 먹을 수 있어요 (5일분)'));
       // 주 단위로 줄여 적지 않는다. 연말을 넘어가도 맞다.
       final month = med(1, [Slot.morning], stock: 30).supply(today);
       expect((month.lastDay, month.low, month.text), ('2027-01-20', false, '1월 20일까지 먹을 수 있어요 (30일분)'));
@@ -127,7 +127,7 @@ void main() {
       expect((s.lastDay, s.lastSlot, s.doseDays, s.text), ('2026-12-23', Slot.morning, 1, '12월 23일 아침까지 먹을 수 있어요'));
       // 오늘 아침을 이미 먹었으면(남은 3정): 오늘 저녁, 내일 아침·저녁.
       final after = med(1, [Slot.morning, Slot.evening], stock: 3).supply(today, leftToday: [Slot.evening]);
-      expect((after.lastDay, after.lastSlot, after.text), ('2026-12-23', null, '12월 23일까지 먹을 수 있어요 (2일분)'));
+      expect((after.lastDay, after.lastSlot, after.text), ('2026-12-23', Slot.evening, '12월 23일 저녁까지 먹을 수 있어요 (2일분)'));
       // 하루 3번에 5정: 내일 점심까지. 오늘 것도 못 채우면 오늘의 그때까지.
       final three = med(1, Slot.timedSlots, stock: 5).supply(today);
       expect(three.text, '12월 23일 점심까지 먹을 수 있어요');

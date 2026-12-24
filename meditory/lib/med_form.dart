@@ -547,7 +547,10 @@ class _MedFormState extends State<MedForm> {
             : StoreScope.of(context).plannedSchedules(_base, _slotList, _dayList, _start),
       );
       final settled = _base == null ? const <Slot>{} : data.settledSlots(_base!.id, today);
-      return planned.supply(today, leftToday: [...planned.slotsOn(today).where((x) => !settled.contains(x))]);
+      return planned.supply(
+        today,
+        leftToday: [...planned.slotsOn(today).where((x) => !settled.contains(x) && !data.passed(x))],
+      );
     }
 
     final supply = !_ready || stock == null ? null : supplyFor(stock);
